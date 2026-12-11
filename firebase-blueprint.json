@@ -1,0 +1,360 @@
+{
+  "entities": {
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Authorized Admin QR Firebase UID registry entry.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 5,
+          "maxLength": 160
+        },
+        "grantedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "grantedByUid", "createdAt"]
+    },
+    "PortalAccount": {
+      "title": "PortalAccount",
+      "description": "Official SIKENDI employee account profile managed by Admin QR (zero passwords stored).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 5,
+          "maxLength": 160
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin_qr", "kanit", "kadep", "kadiv", "direktur"]
+        },
+        "positionLevel": {
+          "type": "string",
+          "enum": ["admin_qr", "kanit", "kadept", "kadiv", "direktur", "staff"]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "unit": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "managedUnits": {
+          "type": "array",
+          "description": "Bounded list of units supervised by Kadep/Kadiv (max 40)."
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "createdByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdDate": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 32
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "email",
+        "role",
+        "positionLevel",
+        "title",
+        "unit",
+        "active",
+        "createdByUid",
+        "createdDate",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StaffDirectoryEntry": {
+      "title": "StaffDirectoryEntry",
+      "description": "PII-free active staff identity binding a verified Firebase Auth UID to an Admin-approved PortalAccount.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "accountId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin_qr", "kanit", "kadep", "kadiv", "direktur"]
+        },
+        "unit": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "accountId", "role", "unit", "active", "createdAt", "updatedAt"]
+    },
+    "PortalUnit": {
+      "title": "PortalUnit",
+      "description": "Hospital unit master record managed by Admin QR.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "code": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "division": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "name", "code", "active", "ownerUid", "createdAt", "updatedAt"]
+    },
+    "PortalDocument": {
+      "title": "PortalDocument",
+      "description": "Shared hospital regulatory document metadata synchronized across devices (excludes large binary blobs).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "docNumber": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "sequenceNumber": {
+          "type": "number"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "category": {
+          "type": "string",
+          "enum": ["Kebijakan", "Pedoman", "Panduan", "SPO", "SK", "Program Kerja", "Laporan Evaluasi"]
+        },
+        "unit": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "inputType": {
+          "type": "string",
+          "enum": ["upload", "builder", "blank_form"]
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "tags": {
+          "type": "array",
+          "description": "Bounded search keywords (max 25 items)."
+        },
+        "stage": {
+          "type": "string",
+          "enum": ["draft", "kadep_review", "kadiv_review", "qr_review", "ready_to_print", "evaluation", "archived"]
+        },
+        "workflowSubStatus": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["hospital_staff", "unit_only"]
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "effectiveDate": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "expiryDate": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "createdAtDate": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "lastReviewedAt": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "distributed": {
+          "type": "boolean"
+        },
+        "socialized": {
+          "type": "boolean"
+        },
+        "wordFileName": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "pdfFileName": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "docNumber",
+        "sequenceNumber",
+        "title",
+        "category",
+        "unit",
+        "version",
+        "inputType",
+        "description",
+        "tags",
+        "stage",
+        "visibility",
+        "createdBy",
+        "ownerUid",
+        "effectiveDate",
+        "expiryDate",
+        "createdAtDate",
+        "lastReviewedAt",
+        "distributed",
+        "socialized",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Authorized Admin QR Firebase UID registry."
+    },
+    "/portal_accounts/{accountId}": {
+      "schema": { "$ref": "#/entities/PortalAccount" },
+      "description": "Admin QR managed employee accounts synchronized across devices (PII-isolated; zero passwords)."
+    },
+    "/staff_directory/{userId}": {
+      "schema": { "$ref": "#/entities/StaffDirectoryEntry" },
+      "description": "PII-free active staff identity binding Firebase Auth UID to an approved PortalAccount."
+    },
+    "/portal_units/{unitId}": {
+      "schema": { "$ref": "#/entities/PortalUnit" },
+      "description": "Master Data Unit synchronized across devices."
+    },
+    "/portal_documents/{docId}": {
+      "schema": { "$ref": "#/entities/PortalDocument" },
+      "description": "Shared regulatory document catalog and workflow state synchronized across devices."
+    }
+  }
+}

@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Sinkronisasi Database — SIKENDI – Sistem Kendali Dokumen</title>
+    <style>
+      :root {
+        --mhkn-blue: #0065a4;
+        --mhkn-green: #00a63e;
+        --bg: #f0f6fc;
+        --text: #0f172a;
+        --muted: #64748b;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        background: radial-gradient(circle at 12% 10%, rgba(0,101,164,0.16), transparent 40%),
+                    radial-gradient(circle at 88% 18%, rgba(0,166,62,0.14), transparent 40%),
+                    var(--bg);
+        color: var(--text);
+        min-height: 100vh;
+        padding: 24px;
+      }
+      .shell {
+        max-width: 1020px;
+        margin: 0 auto;
+      }
+      .glass {
+        background: rgba(255, 255, 255, 0.78);
+        backdrop-filter: blur(20px);
+        -webkit-backdrop-filter: blur(20px);
+        border: 1px solid rgba(255, 255, 255, 0.92);
+        border-radius: 22px;
+        box-shadow: 0 12px 36px rgba(0, 101, 164, 0.08);
+        padding: 24px;
+        margin-bottom: 18px;
+      }
+      .header {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+      }
+      .brand h1 {
+        margin: 0;
+        font-size: 20px;
+        color: var(--mhkn-blue);
+      }
+      .brand p {
+        margin: 4px 0 0;
+        font-size: 13px;
+        color: var(--mhkn-green);
+        font-weight: 600;
+      }
+      .actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+      }
+      button, a.btn {
+        border: none;
+        border-radius: 12px;
+        padding: 10px 16px;
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+        text-decoration: none;
+        transition: transform 0.15s ease, opacity 0.15s ease;
+      }
+      button:hover, a.btn:hover { transform: translateY(-1px); }
+      .btn-primary {
+        background: linear-gradient(135deg, #0065a4, #0ea5e9);
+        color: #fff;
+      }
+      .btn-green {
+        background: linear-gradient(135deg, #00a63e, #16a34a);
+        color: #fff;
+      }
+      .btn-outline {
+        background: rgba(255, 255, 255, 0.85);
+        color: var(--mhkn-blue);
+        border: 1px solid rgba(0, 101, 164, 0.25);
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+        gap: 12px;
+      }
+      .stat {
+        background: rgba(255, 255, 255, 0.84);
+        border: 1px solid rgba(226, 232, 240, 0.9);
+        border-radius: 16px;
+        padding: 14px;
+      }
+      .stat-sheet {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 11px;
+        color: var(--mhkn-blue);
+        font-weight: 600;
+        margin-bottom: 4px;
+      }
+      .stat-label {
+        font-size: 12px;
+        color: var(--muted);
+        margin-bottom: 6px;
+      }
+      .stat-value {
+        font-size: 24px;
+        font-weight: 700;
+        color: var(--mhkn-blue);
+      }
+      .badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 4px 10px;
+        border-radius: 999px;
+        font-size: 12px;
+        font-weight: 600;
+        background: rgba(0, 166, 62, 0.12);
+        color: var(--mhkn-green);
+      }
+      .log {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 12px;
+        background: #0f172a;
+        color: #e2e8f0;
+        padding: 14px;
+        border-radius: 14px;
+        max-height: 220px;
+        overflow: auto;
+        white-space: pre-wrap;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="shell">
+      <div class="glass header">
+        <div class="brand">
+          <h1>SIKENDI – Sistem Kendali Dokumen</h1>
+          <p>Mayapada Hospital Kuningan (MHKN) · Konsol Sinkronisasi Google Sheets &amp; Google Drive</p>
+        </div>
+        <div class="actions">
+          <button class="btn-primary" onclick="refreshStatus()">Periksa Status Database</button>
+          <a id="sheetLink" class="btn btn-green" href="#" target="_blank" rel="noopener">Buka Google Sheets</a>
+          <a id="driveLink" class="btn btn-outline" href="#" target="_blank" rel="noopener">Buka Google Drive</a>
+        </div>
+      </div>
+
+      <div class="glass">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;gap:12px;flex-wrap:wrap;">
+          <strong style="font-size:15px;">Ringkasan 7 Sheet Database SIKENDI</strong>
+          <span id="connBadge" class="badge">Memuat status...</span>
+        </div>
+        <div class="grid" id="statsGrid"></div>
+      </div>
+
+      <div class="glass">
+        <strong style="display:block;font-size:14px;margin-bottom:10px;">Log Aktivitas &amp; Diagnostik</strong>
+        <div id="logBox" class="log">Menginisialisasi koneksi Google Apps Script SIKENDI – Sistem Kendali Dokumen...</div>
+      </div>
+    </div>
+
+    <script>
+      function appendLog(msg) {
+        var box = document.getElementById('logBox');
+        var ts = new Date().toLocaleTimeString('id-ID');
+        box.textContent = '[' + ts + ' WIB] ' + msg + '\n' + box.textContent;
+      }
+
+      function renderStats(counts) {
+        var items = [
+          ['users', 'Users_Roles_Units', 'Pengguna, Peran & Unit'],
+          ['documents', 'Master_Dokumen_Regulasi', 'Master Dokumen Regulasi'],
+          ['workflows', 'Proses_Persetujuan_TTD_Manual', 'Proses Persetujuan & TTD Manual'],
+          ['qrReviews', 'Hasil_Review_QR', 'Hasil Review QR'],
+          ['fileMetadata', 'Metadata_Berkas_Word_PDF', 'Metadata Berkas Word, PDF & Drive'],
+          ['umans', 'Data_ControlCopy_Portal_UMAN', 'Control Copy & Portal UMAN'],
+          ['auditLogs', 'Riwayat_Revisi_Audit_Trail', 'Riwayat Revisi & Audit Trail'],
+        ];
+        var grid = document.getElementById('statsGrid');
+        grid.textContent = '';
+        items.forEach(function (item) {
+          var card = document.createElement('div');
+          card.className = 'stat';
+          var sheetEl = document.createElement('div');
+          sheetEl.className = 'stat-sheet';
+          sheetEl.textContent = item[1];
+          var lbl = document.createElement('div');
+          lbl.className = 'stat-label';
+          lbl.textContent = item[2];
+          var val = document.createElement('div');
+          val.className = 'stat-value';
+          val.textContent = String((counts && counts[item[0]]) || 0);
+          card.appendChild(sheetEl);
+          card.appendChild(lbl);
+          card.appendChild(val);
+          grid.appendChild(card);
+        });
+      }
+
+      function refreshStatus() {
+        document.getElementById('connBadge').textContent = 'Menyinkronkan...';
+        appendLog('Memanggil getDatabaseSummary() pada Google Apps Script...');
+        if (typeof google === 'undefined' || !google.script || !google.script.run) {
+          document.getElementById('connBadge').textContent = 'Mode Pratinjau Lokal';
+          appendLog('Jalankan file ini melalui Google Apps Script Web App untuk membaca Google Sheets SIKENDI secara langsung.');
+          renderStats({});
+          return;
+        }
+        google.script.run
+          .withSuccessHandler(function (res) {
+            document.getElementById('connBadge').textContent = 'Terhubung · ' + res.checkedAt;
+            document.getElementById('sheetLink').href = res.spreadsheetUrl || '#';
+            document.getElementById('driveLink').href = res.driveFolderUrl || '#';
+            renderStats(res.recordCounts || {});
+            appendLog('Database "' + res.spreadsheetName + '" aktif dan siap menerima sinkronisasi dari SIKENDI – Sistem Kendali Dokumen.');
+          })
+          .withFailureHandler(function (err) {
+            document.getElementById('connBadge').textContent = 'Gagal Terhubung';
+            appendLog('ERROR: ' + (err && err.message ? err.message : String(err)));
+          })
+          .getDatabaseSummary();
+      }
+
+      window.addEventListener('DOMContentLoaded', refreshStatus);
+    </script>
+  </body>
+</html>

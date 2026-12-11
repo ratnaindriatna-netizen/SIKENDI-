@@ -1,0 +1,358 @@
+No,Nama Dokumen,Nomor Dokumen MHG,Nomor Dokumen Baru,Nomor Dokumen Lama,Tanggal & Tahun Terbit,Revisi,Divisi/Departemen yang Mengeluarkan,Status,Keterangan
+1,Pedoman Tata Naskah,,001/SK/DIR/MHKN/IV/2026,001/PER/DIR/MHKN/VIII/2021,"10 Agustus 2021 - 00
+09 April 2026 - 01",,MRMIK,FALSE,In progress
+2,HOSPITAL BYLAWS MHKN,,002/SK/DIR/MHKN/III/2026,001/SK/SIS-LGL/II/2020,"02/02/2020
+10 Maret 2026 - rev 01",,LEGAL,FALSE,
+3,Medical Staff byLaw,,003/SK/DIR/MHKN/,024/SK/DIR/MHKN/IX/2024,,,,FALSE,
+4,PERATURAN INTERNAL STAF KEPERAWATAN (NURSING STAFF BYLAWS),,004/SK/DIR/MHKN/III/2026,015/SK/DIR/MHKN/VI/2024,17 Maret 2026,,Komkep,FALSE,"SK Tim Komite Kep, 2025
+Pembuatan 01/10/2026"
+5,"SK Penetapan Komite Medis
+Pembaharuan Susunan Komite Medis",,005/SK/DIR/MHKN/X/2026,"032/SK/DIR/MHKN/VI/2025
+024/SK/DIR/MHKN/IX/2024
+005/SK/DIR/MHKN/IX/2024",01 Oktober 2026,,KPS/MEDIS,TRUE,
+6,SK Komite Keperawatan,,006/SK/DIR/MHKN/,014/SK/DIR/MHKN/III/2024,,,KPS,FALSE,
+7,SK Komite Tenaga Kesehatan Lainnya,,007/SK/DIR/MHKN/III/2026,,14 Maret 2026,,KPS,FALSE,
+8,SK Komite PPRA,,008/SK/DIR/MHKN/,,,,,FALSE,
+9,SK Komite Mutu,,009/SK/DIR/MHKN/V/2026,,04 May 2026,,PMKP,TRUE,
+10,PENETAPAN KOMITE ETIK DAN HUKUM MAYAPADA HOSPITAL KUNINGAN KUNINGAN,,010/SK/DIR/MHKN/X/2025,,15 Oktober 2025,,"Medis, dr Asita",FALSE,Dibuat 21 Oktober 2025
+11,SK Penetapan Komite Rekam Medis,,011/SK/DIR/MHKN/II/2026,,09 Februari 2026,,MRMIK,TRUE,2-Sep
+12,SK Komite PPI,,012/SK/DIR/MHKN/III/2026,004/SK/DIR/MHKN/III/2024,02 Maret 2026,,PPI,TRUE,
+13,SK PENETAPAN TIM PENELITIAN DIABETES HIPERTENSI_CRU,,013/SK/DIR/MHKN/IV/2026,,07 April 2026,,"CRU, TKRS 15",TRUE,dibuat 17 September 2026
+14,SK PENETAPAN TIM PENELITIAN DISOLF,,013-A/SK/DIR/MHKN/IV/2026,,07 April 2026,,"CRU, TKRS 15",TRUE,dibuat 17 September 2026
+15,SK PENETAPAN TIM PENELITIAN PREDIABETES,,013-B/SK/DIR/MHKN/IV/2026,,07 April 2026,,"CRU, TKRS 15",TRUE,dibuat 17 September 2026
+16,,,,,,,,FALSE,
+17,SK Pembentukan Visi Misi Mayapada Hospital Kuningan,,014/SK/DIR/MHKN/I/2026,,01 Maret 2026,,"CRU, TKRS 15",FALSE,
+18,"STRUKTUR ORGANISASI DAN TATA KERJA (SOTK) 
+MAYAPADA HOSPITAL KUNINGAN",,015/SK/DIR/MHKN/IX/2026,????,28 September 2026,01,HC,FALSE,
+19,,,,,,,,FALSE,
+20,,,,,,,,FALSE,
+21,,,,,,,,FALSE,
+22,,,,,,,,FALSE,
+23,Pedoman Pengorganisasian RS,,016/SK/DIR/MHKN/,,,,,FALSE,
+24,Pedoman Pengorganisasian Unit IPD,,016-A/SK/DIR/MHKN/,,,,,FALSE,
+25,Pedoman Pengorganisasian OPD,,016-B/SK/DIR/MHKN/X/2025,,21 Oktober 2025,,,FALSE,
+26,Pedoman Pengorganisasian Unit ICU/ICCU/HCU,,C,,,,,FALSE,
+27,Pedoman Pengorganisasian Unit NICU/PICU,,D,,,,,FALSE,
+28,Pedoman Pengorganisasian KAMAR BEDAH,,E,,,,,FALSE,
+29,Pedoman Pengorganisasian IGD,,F,,,,,FALSE,
+30,Pedoman Pengorganisasian LDR,,G,,,,,FALSE,
+31,Pedoman Pengorganisasian Cathlab,,H,,,,,FALSE,
+32,Pedoman Pengorganisasian Unit MCU,,I,,,,,FALSE,
+33,Pedoman Pengorganisasian Departemen Farmasi,,016-J/SK/DIR/MHKN/II/2026,012/SK/DIR/MHKN/X/2019,"01 Oktober 2019 - rev 00
+16 Februari 2026 -rev 01",,Departemen Farmasi,TRUE,dibuat Juni 2026
+34,Pedoman Pengorganisasian Laboratorium,,016-K/SK/DIR/MHKN/III/2026,,24 Maret 2026,,Laboratorium,FALSE,Dibuat 19 Oktober 2026
+35,Pedoman Pengorganisasian Radiologi,,016-L/SK/DIR/MHKN/XI/2025,,19/11/2025 - rev 01,,RADIOLOGI,FALSE,"Dibuat tgl 09/10/2026, backdate ke 2025"
+36,Pedoman Pengorganisasian Rehabilitasi Medik,,M,,,,,FALSE,
+37,"PEDOMAN PENGORGANISASIAN
+NUTRITION & DIETETIC DEPARTMENT",,016-N/SK/DIR/MHKN/XI/2025,,13 November 2025,,,FALSE,"Dibuat oktober 2026, backdate 2025"
+38,Pedoman Pengorganisasian Rekam Medis,,O,,,,,FALSE,
+39,Pedoman Pengorganisasian Komite PPI,,P,,,,,FALSE,
+40,Pedoman Pengorganisasian Komite PPRA,,Q,,,,,FALSE,
+41,Pedoman Pengorganisasian Komite Keperawatan,,R,,,,,FALSE,
+42,Pedoman Pengorganisasian Komite Medis,,S,,,,,FALSE,
+43,Pedoman Pengorganisasian Komite Tenaga Kesehatan Lainnya,,T,,,,,FALSE,
+44,Pedoman Pengorganisasian Finance Accounting,,U,,,,,FALSE,
+45,Pedoman Pengorganisasian Purchasing Departemen,,V,,,,,FALSE,
+46,Pedoman Pengorganisasian Commercial Departemen,,W,,,,,FALSE,
+47,Pedoman Pengorganisasian Public Relation Departemen,,X,,,,,FALSE,
+48,Pedoman Pengorganisasian Legal Departemen,,Y,,,,,FALSE,
+49,Pedoman Pengorganisasian FMSGA Departemen,,016-Z/SK/DIR/MHKN/V/2025,010/SK/REV/DIR/MHKN/IX/2022,07 Mei 2025 _ rev 01,,FMSGA,TRUE,
+50,Pedoman Pengorganisasian IT Departemen,,016-AA/SK/DIR/MHKN/IV/2025,,14 April 2025,,IT,TRUE,28 September 2026 > backdate 2025
+51,Pedoman Pengorganisasian Registrasi & Administrasi (BO),,016-AB/SK/DIR/MHKN/III/2025,,10 Maret 2025,,BO (Regis dan Administrasi),TRUE,Juni 2026
+52,Pedoman Pengorganisasian ICA (BO),,016-AC/SK/DIR/MHKN/III/2025,,10 Maret 2025,,ICA,FALSE,
+53,Pedoman Pengorganisasian CRU ,,AD,,,,,FALSE,
+54,Pedoman Pengorganisasian TB-DOTS,,016-AE/SK/DIR/MHKN/X/2025,,21 Oktober 2025,,TB DOTS,FALSE,Dibuat tgl 12 oktober 2026. backdate 2025
+55,,,,,,,,FALSE,
+56,,,,,,,,FALSE,
+57,,,,,,,,FALSE,
+58,Pedoman Kerja Komite Mutu,,016-AE/SK/DIR/MHKN/V/2025,052/SK/DIR/MHKN/IX/2022,07 Mei 2025 _ rev 01,,PMKP,TRUE,
+59,Pedoman Pelayanan RS,,017/SK/DIR/MHKN/,,,,,FALSE,
+60,Pedoman Pelayanan Unit IPD,,017-A/SK/DIR/MHKN/,,,,,FALSE,
+61,Pedoman Pelayanan Outpatient Departement,,017-B/SK/DIR/MHKN/X/2025,,15 Oktober 2025,,,FALSE,
+62,Pedoman Pelayanan Unit ICU/ICCU/HCU,,C,,,,,FALSE,
+63,Pedoman Pelayanan Unit NICU/PICU,,D,,,,,FALSE,
+64,Pedoman Pelayanan KAMAR BEDAH,,017-E/SK/DIR/MHKN/VI/2025,"Dokumen lama blm lihat, soon di cek dulu",24 Juni 2025,,OT/PAB,TRUE,16 Sept 2026 > backdate ke 2025
+65,Pedoman Pelayanan IGD,,F,,,,,FALSE,
+66,Pedoman Pelayanan LDR,,G,,,,,FALSE,
+67,Pedoman Pelayanan Cathlab,,H,,,,,FALSE,
+68,Pedoman Pelayanan Unit MCU,,I,,,,,FALSE,
+69,PEDOMAN PELAYANAN KEFARMASIAN DAN PENGELOLAAN OBAT,,017-J/SK/DIR/MHKN/II/2026,011/SK/DIR/MHKN/X/2019,"01 Oktober 2019 - rev 00
+16 Februari 2026 -rev 01",,Departemen Farmasi,TRUE,dibuat Juni 2026
+70,Pedoman Pelayanan Laboratorium,,017-K/SK/DIR/MHKN/II/2026,,10 Februari 2026,,Laboratorium,FALSE,"Dibuat tgl 15/10/2026, backdate thn 2026"
+71,Pedoman Pelayanan Radiologi,,017-L/SK/DIR/MHKN/XI/2025,,19 November 2025,,RADIOLOGI,FALSE,"Dibuat tgl 09/10/2026, backdate ke 2025"
+72,Pedoman Pelayanan Rehabilitasi Medik,,017-M/SK/DIR/MHKN/XI/2025,,24 November 2025,,Rehab Medik,FALSE,
+73,"PEDOMAN PELAYANAN
+NUTRITION & DIETETIC DEPARTMENT",,017-N/SK/DIR/MHKN/XI/2025,,13 November 2025,,,FALSE,"Dibuat oktober 2026, backdate 2025"
+74,Pedoman Pelayanan Rekam Medis,,O,,,,,FALSE,
+75,Pedoman Pelayanan Komite PPI,,P,,,,,FALSE,
+76,Pedoman Pelayanan Komite PPRA,,Q,,,,,FALSE,
+77,Pedoman Pelayanan Komite Keperawatan,,R,,,,,FALSE,
+78,Pedoman Pelayanan Komite Medis,,S,,,,,FALSE,
+79,Pedoman Pelayanan Komite Tenaga Kesehatan Lainnya,,T,,,,,FALSE,
+80,Pedoman Pelayanan Finance Accounting,,017-U/SK/DIR/MHKN/III/2025,,20 Maret 2025,,Divisi FA,FALSE,"Hanya buat nomor saja, dokumennya blm ada dibuat (penomoran utk masuk ke dalam SPO FA)"
+81,Pedoman Pelayanan Purchasing Departemen,,V,,,,,FALSE,
+82,Pedoman Pelayanan Commercial Departemen,,W,,,,,FALSE,
+83,Pedoman Pelayanan Public Relation Departemen,,X,,,,,FALSE,
+84,Pedoman Pelayanan Legal Departemen,,Y,,,,,FALSE,
+85,Pedoman Pelayanan FMSGA Departemen,,017-Z/SK/DIR/MHKN/V/2025,104/SK/DIR/MHKN/X/2019,07 Mei 2025 _ rev 01,,FMSGA,TRUE,
+86,Pedoman Pelayanan IT Departemen,,017-AA/SK/DIR/MHKN/IV/2025,,14 April 2025,,IT,TRUE,28 September 2026 > backdate 2025
+87,Pedoman Pelayanan ICA,,017-AB/SK/DIR/MHKN/III/2025,,10 Maret 2025,,ICA,TRUE,Juni 2026
+88,Pedoman Pelayanan Registrasi & Administrasi,,017-AC/SK/DIR/MHKN/III/2025,,10 Maret 2025,,BO (Regis dan Administrasi),TRUE,Juni 2026
+89,Pedoman Pelayanan CRU,,AD,,,,,FALSE,
+90,Pedoman Pelayanan TB-DOTS,,017-AE/SK/DIR/MHKN/X/2025,,21 Oktober 2025,,TB DOTS,FALSE,Dibuat tgl 12 oktober 2026. backdate 2025
+91,Pedoman Pelayanan Akses dan Kontinuitas Pelayanan (AKP),,017-AF/SK/DIR/MHKN/I/2026,,06 Januari 2026,,AKP (dr. Herbert),FALSE,"Dibuat tgl 12/10/2026, backdate Januari 2026"
+92,PEDOMAN PELAYANAN PROMOSI KESEHATAN RUMAH SAKIT ,,,,21 Oktober 2025,,,FALSE,
+93,PEDOMAN PELAYANAN CSSD,,017-AG/SK/DIR/MHKN/II/2026,,09 Februari 2026,,cssd,FALSE,
+94,PANDUAN PELAYANAN KESEHATAN JIWA,,017-AH/SK/DIR/MHKN/XI/2025,,12 November 2026,,,FALSE,
+95,,,017-AI/SK/DIR/MHKN/XI/2025,,,,,FALSE,
+96,,,,,,,,FALSE,
+97,,,,,,,,FALSE,
+98,,,,,,,,FALSE,
+99,,,,,,,,FALSE,
+100,,,,,,,,FALSE,
+101,,,,,,,,FALSE,
+102,Panduan Unit Healthy Safety Environment (HSE),,018-A/SK/DIR/MHKN/V/2026,004/SK/REV/DIR/MHKN/IV/2023,12 Mei 2025 - rev 01,,K3L,TRUE,
+103,Panduan FMS,,018-B,,,,,FALSE,
+104,Panduan GA,,018-C/SK/DIR/MHKN/V/2026,030/SK/DIR/MHKN/VIII/2025,14 Mei 2026 - rev 01,,GA,FALSE,Agustus 2026
+105,Panduan Pelayanan Farmasi Klinik,,018-D/SK/DIR/MHKN/III/2026,,09 Maret 2026,,FARMASI,FALSE,
+106,PANDUAN PEMBERIAN OBAT,,018-E/SK/DIR/MHKN/III/2026,,09 Maret 2026,,FARMASI,FALSE,
+107,PANDUAN PENGELOLAAN OBAT-OBAT YANG PERLU DIWASPADAI (HIGH ALERT MEDICATION),,018-F/SK/DIR/MHKN/III/2026,,09 Maret 2026,,FARMASI,FALSE,
+108,Panduan Hak Pasien dan Keluarga,,018-G/SK/DIR/MHKN/III/2026,014/SK/DIR/MHKN/V/2025,"08 Mei 2025_rev 01
+11 Maret 2026_rev 02",,HPK,FALSE,
+109,Panduan Sistem Informasi Rumah Sakit,,018-H/SK/DIR/MHKN/III/2025,012/SK/DIR/MHKN/III/2022,10 Maret 2025,,IT,FALSE,
+110,Panduan Validasi Data,,018-I/SK/DIR/MHKN/VIII/2025,029/SK/REV/DIR/MHKN/VIII/2022,"05 Agustus 2022
+12 Agustus 2025 _ 01",,QRM,TRUE,"Dibuat pada tgl 25/09/2026, backdate 2025"
+111,PANDUAN FACILITY MANAGEMENT SERVICE (FMS),,018-J/SK/DIR/MKHN/V/2025,,06 Mei 2025,,FMS,TRUE,"Dibuat pada tanggal 20/09/2026, backdate 2026"
+112,PANDUAN AUDIT KEPERAWATAN KOMITE KEPERAWATAN,,018-K/SK/DIR/MKHN/III/2026,,19 Maret 2026,,Komkep,FALSE,"Dibuat tgl 01/010/2026, backdate bulan Maret 2026, dokumen di Pak Raun"
+113,PANDUAN KODE ETIK DAN DISIPLIN PROFESI KEPERAWATAN,,018-L/SK/DIR/MKHN/III/2026,,19 Maret 2026,,Komkep,FALSE,
+114,PANDUAN PENYIMPANAN OBAT,,018-M/SK/DIR/MKHN/III/2026,,25 Maret 2026,,FARMASI,FALSE,Dibuat Oktober 2026
+115,Panduan Pelayanan Unit Gudang Farmasi,,018-N/SK/DIR/MKHN/III/2026,,25 Maret 2026,,FARMASI,FALSE,Dibuat Oktober 2026
+116,Panduan Pelayanan Unit Farmasi Rawat Inap,,018-O/SK/DIR/MKHN/III/2026,,25 Maret 2026,,FARMASI,FALSE,Dibuat Oktober 2026
+117,Panduan Pelayanan Unit Farmasi Rawat Jalan,,018-P/SK/DIR/MKHN/III/2026,,25 Maret 2026,,FARMASI,FALSE,Dibuat Oktober 2026
+118,Panduan Pengkajian Pasien,,018-Q/SK/DIR/MKHN/X/2025,,25 Oktober 2025,,Pokja PP,FALSE,
+119,PANDUAN PELAYANAN DAN ASUHAN TERINTEGRASI,,018-R/SK/DIR/MKHN/XI/2025,,12 November 2025,,Pokja PAP,TRUE,Dibuat Oktober 2026
+120,PANDUAN RESTRAIN ,,018-S/SK/DIR/MKHN/XI/2025, 066/SK/DIR/MHKN/2019 ,17 November 2025,,Pokja PAP,TRUE,Dibuat Oktober 2026
+121,"PANDUAN PENATALAKSANAAN SEDIAAN
+ OBAT ALKES DAN BMHP (SUPPLY CHAIN)",,018-T/SK/DIR/MKHN/XI/2025,,26 November 2025,,,FALSE,
+122,PANDUAN ETIKA DAN PERILAKU (CODE OF CONDUCT),,018-U/SK/DIR/MKHN/VII/2026,,14 Juli 2026,,HUMAN CAPITAL,FALSE,
+,Panduan Kontrak Klinis dan Kontrak Manajemen ,,018-V/SK/DIR/MKHN/III/2026,,10 Maret 2026,,,FALSE,
+,PANDUAN POLA KETENAGAAN 2025,,018-W/SK/DIR/MKHN/I/2025,,16 Januari 2025,,HUMAN CAPITAL,FALSE,
+,PANDUAN POLA KETENAGAAN 2026,,018-X/SK/DIR/MKHN/I/2026,,14 Januari 2026,,HUMAN CAPITAL,FALSE,
+,PANDUAN PELAYANAN PASIEN RISIKO TINGGI,,018-Y/SK/DIR/MKHN/I/2025,,19 November 2025,,PAP,FALSE,
+,PANDUAN SISTEM MANAJEMEN DATA TERINTEGRASI ,,018-Z/SK/DIR/MKHN/XI/2025,,11 November 2025,,,FALSE,
+,PANDUAN PENANGANAN KEKERASAN DI TEMPAT KERJA,,018-AA/SK/DIR/MKHN/II/2026,,11 Februari 2026,,HUMAN CAPITAL,FALSE,
+,,,,,,,,FALSE,
+,,,,,,,,FALSE,
+,,,,,,,,FALSE,
+,,,,,,,,FALSE,
+,,,,,,,,FALSE,
+123,"PANDUAN SKRINING, PENGKAJIAN, PENGELOLAAN DAN TINDAK LANJUT PASIEN RISIKO BUNUH DIRI DAN MELUKAI DIRI SENDIRI",,019-A/SK/DIR/MKHN/XI/2025,,12 November 2025,,,FALSE,
+,PANDUAN PENGGUNAAN ANTIBIOTIKA,,019-B/SK/DIR/MKHN/XI/2025,,12 November 2025,,,FALSE,
+124,Panduan Code of Conduct (Kode Etik),,,,,,,FALSE,
+125,Panduan Kontrak Klinis dan Kontrak Manajemen ,,,,,,,FALSE,
+,PANDUAN PELAYANAN GERIATRI,,019-C/SK/DIR/MKHN/I/2026,,26 Januari 2026,,,FALSE,
+,PANDUAN PELAYANAN PASIEN KEMOTERAPI,,019-D/SK/DIR/MKHN/I/2026,,26 Januari 2026,,,FALSE,
+,PANDUAN HASIL KRITIS,,019-E/SK/DIR/MKHN/VIII/2025,,14 Agustus 2025,,,FALSE,
+126,"SK PENETAPAN VISI, MISI, DAN VALUES MAYAPADA HOSPITAL KUNINGAN",,019/SK/DIR/MHKN/III/2026,,10 Maret 2026,,,FALSE,
+127,SK PENETAPAN KOMITE ETIK DAN HUKUM,,020/SK/DIR/MHKN/III/2026,,10 Maret 2026,,,FALSE,
+128,SK PENETAPAN TIM PENCEGAHAN DAN PENANGANAN KECURANGAN (FRAUD) DI MAYAPADA HOSPITAL KUNINGAN,,021/SK/DIR/MHKN/IX/2026,,09 September 2026,,,FALSE,
+,KEBIJAKAN KOMUNIKASI EFEKTIF,POL/MHG-KN/QRM/002-01,,,12 Mei 2026,,SKP,FALSE,
+129,SK PENETAPAN CLINICAL PATHWAY,,021/SK/DIR/MHKN/VII/2025,,10 Juli 2025,,,FALSE,
+130,KEBIJAKAN LUAR BIASA,"POL/MHG-KN/PPI/010-
+01",,,,,TKRS,FALSE,
+,"PEMBAHARUAN TIM SATUAN TUGAS (SATGAS)
+PENANGGULANGAN KEJADIAN LUAR BIASA (KLB)",,023/SK/DIR/MHKN/IX/2026,,09 September 2026,,PPI,FALSE,
+131,,,024/,,,,TKRS,FALSE,
+132,,,025/,,,,TKRS,FALSE,
+133,Kebijakan Sumber Daya Manusia,POL/MHG-KN/HC/001,,,,,HUMAN CAPITAL,TRUE,
+,,,26,,,,,FALSE,
+134,Pedoman Manajemen Fasilitas dan keselamatan (MFK) ,,027/SK/DIR/MHKN/V/2025,,07 Mei 2025,,MFK,TRUE,Dibuat 3 Agustus 2026
+135,SK Penetapan penanggungjawab MFK,,28,,,,MFK,FALSE,
+136,SK Penetapan penanggung jawab pengelolaan dan pengawasan peralatan medik,,29,,,,MFK,FALSE,
+137,Penetapan proses sistem utilitas terhadap keadaan darurat (SPO),,30,,,,MFK,FALSE,
+138,Pedoman Peningkatan Mutu dan Keselamatan Pasien,,031/SK/DIR/MHKN/XI/2025,,18 November 2025,,PMKP,TRUE,Juni 2026
+139,Profil Indikator INM,,032/SK/DIR/MHKN/I/2026,,05 January 2026,,PMKP,TRUE,INM sudah ada draft SK & Profil nya
+140,Profil Indikator Mutu IMP - RS,,033-A/SK/DIR/MHKN/I/2026,,20 Januari 2026,,PMKP,FALSE,
+141,Profil Indikator Mutu IMP - Unit,,033-B/SK/DIR/MHKN/I/2026,,20 Januari 2026,,PMKP,FALSE,
+142,SK Tim RCA Near Fall Risk,,034/SK/DIR/MHKN/III/2026,,17 Maret 2026,,PMKP,FALSE,
+143,SK Tim RCA Phlebitis,,035/SK/DIR/MHKN/V/2026,,13 Mei 2026,,PMKP,FALSE,
+144,SK Penerapan SIMRS,,036/SK/DIR/MHKN/V/2025,043/SK/DIR/MHKN/IV/2020,14 Mei 2025,,MRMIK,FALSE,
+145,Kebijakan Pengendalian Anti Korupsi dan Pencegahan Fraud di Lingkungan Mayapada Hospital Kuningan,,POL/MHKN/LGL/037-00,,16 Maret 2026,,LEGAL,TRUE,
+146,SK Penetapan Komite Farmasi dan Terapi,,038/SK/DIR/MHKN/II/2026,,25 Februari 2026,,FARMASI,TRUE,"Dibuat 27 Oktober 2026, backdate ke Februari 2026"
+147,"KEBIJAKAN HAK PASIEN, KETERLIBATAN KELUARGA, DAN PENGALAMAN PASIEN",POL/MHG-KN/NUR/004-02,,,"Terbit : 15/06/2026
+Efektif : 18/06/2026",,,FALSE,
+,SK PENETAPAN PROSES MANAJEMEN SISTEM UTILITAS TERHADAP KEADAAN RUMAH SAKIT,,039/SK/DIR/MHKN/VII/2026,,08 Juli 2026 ,,,FALSE,
+148,SK PENETAPAN AREA BERISIKO KEAMANAN DI MAYAPADA HOSPITAL KUNINGAN ,,040/SK/DIR/MHKN/VII/2026,,08 Juli 2026 ,,,FALSE,
+149,SK PENETAPAN KODE ETIK RUMAH SAKIT,,041/SK/DIR/MHKN/III/2026,,12 Maret 2026,,,FALSE,
+150,SK PENGANGKATAN PENANGGUNG JAWAB PELAYANAN ANESTESI & SEDASI,,042/SK/DIR/MHKN/VII/2026,,15 Juli 2026,,,FALSE,
+151,SK PENETAPAN TIM PKRS (PROMOSI KESEHATAN RUMAH SAKIT) ,,043/SK/DIR/MHKN/IX/2026,,15 September 2026,,,FALSE,
+152,,,044/SK/DIR/MHKN/IX/2026,,15 September 2026,,,FALSE,
+153,,,45,,,,,FALSE,
+154,KEBIJAKAN MENGURANGI RISIKO CEDERA PASIEN AKIBAT JATUH PASIEN RAWAT INAP DAN RAWAT JALAN,POL/MHG-KN/NUR/013-00,,,09 April 2026,,MRMIK,FALSE,
+,,,46,,,,,FALSE,
+155,PEDOMAN PENCEGAHAN DAN PENGENDALIAN INFEKSI (PPI),,047/SK/DIR/MHKN/VII/2026,022/SK/DIR/MHKN/VIII/2024,01 Juli 2026,,PPI,TRUE,
+156,"PENETAPAN TENAGA 
+INFECTION PREVENTION AND CONTROL LINK NURSE (IPCLN)
+MAYAPADA HOSPITAL KUNINGAN",,048/SK/DIR/MHKN/III/2026,013/SK/DIR/MHKN/III/2024 ,02 Maret 2026,,PPI,TRUE,
+157,KEBIJAKAN PENGELOLAAN PENGGUNAAN KEMBALI (REUSE) PERANGKAT MEDIS SEKALI PAKAI (SINGLE USE DEVICES),POL/MHG-KN/NUR/016-00,,,"Terbit : 15/06/2026
+Efektif : 18/06/2026",,Nursing,FALSE,
+158,"KEBIJAKAN MENGURANGI RISIKO INFEKSI TERKAIT PERALATAN, PERANGKAT DAN PERBEKALAN MEDIS",POL/MHG-KN/NUR/017-00,,,"Terbit : 15/06/2026
+Efektif : 18/06/2026",,Nursing,FALSE,
+,SK PENETAPAN TIM FAILURE MODE AND EFFECTS ANALYSIS (FMEA) REDESAIN RISIKO EXPIRED OBAT AKIBAT TIDAK DIJALANKAN FEFO (FIRST EXPIRED FIRST OUT),,049/SK/DIR/MHKN/III/2026,,10 Maret 2026,,PSQRM,FALSE,
+,,,50,,,,,FALSE,
+159,Penetapan Tim Ponek (Pelayanan Obstetri Neonatal Emergensi Komprehensif),,051/SK/DIR/MHKN/XI/2025,,20 November 2025,,PONEK,TRUE,
+160,PENETAPAN TIM SASARAN KESELAMATAN PASIEN (SKP) DAN PATIENT SAFETY QUALITY OFFICER (PSQO),,052/SK/DIR/MHKN/V/2026,,14 Mei 2026,,,FALSE,
+161,,,53,,,,,FALSE,
+162,,,54,,,,,FALSE,
+163,,,55,,,,,FALSE,
+164,,,56,,,,,FALSE,
+165,SK Pembaharuan Tim Code Blue,,057/SK/DIR/MHKN/II/2026,,11 Februari 2026,,AKP,FALSE,
+166,Penetapan DPJP dan DPJP utama (bila rawat bersama untuk setiap pasien,,58,,,,AKP,FALSE,
+167,Penetapan proses perpindahan DPJP,,59,,,,AKP,FALSE,
+168,Penetapan DPJP utama sebagai koordinator asuhan pasien bila dilaksanakan rawat bersama,,60,,,,AKP,FALSE,
+169,Penetapan kriteria pemulangan pasien sesuai dengan kondisi kesehatan dan kebutuhan pelayanan pasien beserta edukasinya,,61,,,,AKP,FALSE,
+170,Penetapan kebijakan kemungkinan pasien diizinkan keluar rumah sakit dalam jangka waktu tertentu untuk keperluan penting,,62,,,,AKP,FALSE,
+171,PEMBAHARUAN KEPALA STAF MEDIS FUNGSIONAL,,063/SK/DIR/MHKN/X/2026,,01 Oktober 2026,,AKP,FALSE,
+172,"Penetapan pasien rawat jalan dan rawat inap yang: 1.Menolak rencana asuhan medis termasuk keluar rumah sakit atas permintaan sendiri
+2. Menghendaki penghentian pengobatan",,64,,,,AKP,FALSE,
+173,"Penetapan regulasi yang mengatur tentang pasien 
+rawat inap dan rawat jalan yang meninggalkan rumah sakit tanpa pemberitahuan (melarikan diri)",,65,,,,AKP,FALSE,
+174,Penetapan regulasi pelaksanaan rujukan,,66,,,,AKP,FALSE,
+175,Penetapan staf yang bertanggung jawab dalam pengelolaan rujukan,,67,,,,AKP,FALSE,
+176,Regulasi  proses serah terima pasien antara staf pengantar dan yang menerima,,68,,,,AKP,FALSE,
+177,Penetapan kriteria pasien rawat jalan dengan asuhan yang kompleks atau yang diagnosisnya kompleks diperlukan Profil Ringkas Medis Rawat Jalan (PRMRJ),,69,,,,AKP,FALSE,
+178,"Penetapan kriteria transportasi yang digunakan untuk 
+merujuk, memindahkan, memulangkan pasien",,70,,,,AKP,FALSE,
+179,,,71,,,,,FALSE,
+180,PENETAPAN TIM PELAYANAN KEROHANIAN BAGI PASIEN DAN KELUARGA ,,072/SK/DIR/MHKN/VIII/2026,091/SK/DIR/MHKN/VIII/2021,10 Agustus 2026,01,HUMAN CAPITAL,FALSE,Dibuat 16 Oktober 2026
+181,PENUGASAN PENERJEMAH BAHASA MANDARIN,,073/SK/DIR/MHKN/IX/2026,,30 September 2026,01,HUMAN CAPITAL,FALSE,Dibuat 16 Oktober 2026
+182,PENUGASAN PENERJEMAH BAHASA INGGRIS,,074/SK/DIR/MHKN/IX/2026,,30 September 2026,01,HUMAN CAPITAL,FALSE,Dibuat 16 Oktober 2026
+183,PENUGASAN PENERJEMAH BAHASA ARAB,,075/SK/DIR/MHKN/IX/2026,,30 September 2026,01,HUMAN CAPITAL,FALSE,Dibuat 16 Oktober 2026
+184,PENUGASAN PENERJEMAH BAHASA JEPANG,,076/SK/DIR/MHKN/IX/2026,,30 September 2026,01,HUMAN CAPITAL,FALSE,Dibuat 16 Oktober 2026
+185,"KEBIJAKAN MENGURANGI RISIKO CEDERA PASIEN 
+AKIBAT JATUH PASIEN RAWAT INAP DAN RAWAT JALAN","POL/MHG-KN/NUR/013-
+00",,,18 June 2026,,HPK,FALSE,
+186,KEBIJAKAN MEMASTIKAN KEAMANAN PEMBEDAHAN,"POL/MHG-KN/NUR/014-
+01",,,18 June 2026,,PP,FALSE,
+187,KEBIJAKAN IDENTIFIKASI PASIEN,"POL/MHG-KN/QRM/001-
+02",,,12 May 2026,,PP,FALSE,
+188,"KEBIJAKAN MENINGKATKAN KEAMANAN 
+OBAT-OBATAN RISIKO TINGGI","POL/MHG-KN/PHA/001-
+01",,,09 September 2026,,PP,FALSE,
+,SK Penetapan Tim TB DOTS,,077/SK/DIR/MHKN/VIII/2026,018/SK/DIR/MHKN/IX/2025,14 Agustus 2026,,,FALSE,
+,,,78,,,,,FALSE,
+,,,79,,,,,FALSE,
+,,,80,,,,,FALSE,
+189,Regulasi tentang skrining untuk kebutuhan fungsional termasuk risiko jatuh,,81,,,,PP,FALSE,
+190,Regulasi jenis populasi khusus yang akan dilakukan pengkajian,,82,,,,PP,FALSE,
+191,SK penanggung jawab laboratorium,,83,,,,PP,FALSE,
+192,Regulasi tentang penetapan kerangka waktu penyelesaian pemeriksaan laboratorium regular dan cito,,84,,,,PP,FALSE,
+193,"Regulasi tentang penetapan rentang nilai normal untuk interpretasi, pelaporan hasil laboratorium klinis",,85,,,,PP,FALSE,
+194,Pedoman pelayanan darah,,86,,,,PP,FALSE,
+195,Regulasi tentang penetapan penanggung jawab pelayanan darah,,87,,,,PP,FALSE,
+196,SK penanggung jawab radiologi klinik,,88,,,,PP,FALSE,
+197,Regulasi tentang penetapan kerangka waktu penyelesaian pemeriksaan radiologi klinik regular dan cito,,89,,,,PP,FALSE,
+198,Pedoman  pelayanan dan asuhan pasien,,90,,,,PAP,FALSE,
+199,Penetapan kewenangan pemberian instruksi oleh PPA,,91,,,,PAP,FALSE,
+200,"Penetapan penyelenggaraan pelayanan geriatri di rumah 
+sakit sesuai dengan kemampuan, sumber daya dan sarana prasarana nya",,92,,,,PAP,FALSE,
+201,Penetapan Tim geriatri,,093/SK/DIR/MHKN/VII/2026,,10 Juli 2026,,PAP,FALSE,
+202,Program kerja pelayanan geriatri,,94,,,,PAP,FALSE,
+203,Program PKRS,,95,,,,PAP,FALSE,
+204,Kebijakan penyelenggaraan pelayanan jiwa,,96,,,,PAP,FALSE,
+205,"Penetapan kebijakan skrining, pengkajian dan pengelolaan dan tindak lanjut pasien risiko bunuh 
+diri/melukai diri sendiri pasien",,97,,,,PAP,FALSE,
+206,PANDUAN MANAJEMEN NYERI MHKN,,098/SK/DIR/MHKN/VII/2025,,14 Oktober 2025,,PAB,FALSE,
+207,Pedoman Pelayanan anestesi dan sedasi,,99,,,,PAB,FALSE,
+208,Penetapan Panduan Praktik Klinis (PPK) untuk pelayanan sedasi dan anestesi ,,100,,,,PAB,FALSE,
+209,Penetapan tenaga medis (dokter spesialis anestesi) yang memberikan sedasi moderat,,101,,,,PAB,FALSE,
+210,Penetapan daftar jenis alat implan,,102,,,,PAB,FALSE,
+211,Penetapan panduan penggunaa implan bedah,,103,,,,PAB,FALSE,
+212,Penetapan Tim Program Pengendalian Resistensi Antimikroba (PPRA),,104/SK/DIR/MHKN/IX/2026,027/SK/DIR/MHKN/XI/2025,16 September 2026,,"Farmasi Klinis, PPRA",TRUE,
+213,Regulasi tentang medication safety,,105,,,,PKPO,FALSE,
+214,Regulasi tentang pelaksanaan PKRS,,106,,,,KE,FALSE,
+215,Penetapan sasaran keselamatan pasien,,107,,,,SKP,FALSE,
+216,PENETAPAN NILAI RUJUKAN DAN BATAS NILAI KRITIS,,108/SK/DIR/MHKN/XI/2025,,20 November 2025,,Laboratorium,TRUE,"Dibuat tgl 15/10/2026, backdate thn 2025"
+217,"PENETAPAN WAKTU TUNGGU HASIL PEMERIKSAAN / 
+TURN ARROUND TIME (TAT) CITO DAN REGULER
+LABORATORIUM ",,109/SK/DIR/MHKN/XI/2025,,20 November 2025,,Laboratorium,TRUE,"Dibuat tgl 15/10/2026, backdate thn 2025"
+218,Penetapan daftar elektrolit konsentrat yang dapat disimpan ,,110,,,,SKP,FALSE,
+219,"Penetapan protokol koreksi hipokalemia, hiponatremia dan hipofosfatemia",,111,,,,SKP,FALSE,
+220,"Penetapan: 
+1) tanda yang seragam, 
+2) mudah dikenali dan 
+3) tidak bermakna ganda 
+untuk mengidentifikasi sisi operasi atau tindakan invasif",,112,,,,SKP,FALSE,
+221,PEDOMAN PELAYANAN KESEHATAN IBU DAN BAYI,,113/SK/DIR/MHKN/X/2025,,14 Oktober 2025,,PROGNAS,TRUE,Backdate
+222,Penetapan Skoring program penanggulangan HIV/ AIDS,,114,,,,,FALSE,
+223,Penetapan kebijakan pelaksanaan program gizi,,115,,,,,FALSE,
+224,Penetapan tim stunting dan wasting,,116/SK/DIR/MHKN/XI/2025,,26 November 2025,,,FALSE,
+225,Penetapan sistem rujukan untuk kasus gangguan gizi yang perlu penanganan lanjut,,117,,,,,FALSE,
+226,Penetapan tentang Skoring kebijakan pelaksanaan PKBRS ,,118,,,,,FALSE,
+227,Penetapan Tim PKBRS,,119/SK/DIR/MHKN/XI/2025,,04 November 2025,,,FALSE,
+228,Penetapan program kerja PKBRS,,120,,,,,FALSE,
+229,Penetapan SK Direktur mengenai penyelenggaraan pengendalian resistensi antimikroba,,121,,,,,FALSE,
+230,"Program kerja pengendalian resistensi 
+antimikroba",,122,,,,,FALSE,
+231,"SK Penetapan TIM PENANGGUNGJAWAB DAN PENGUMPUL 
+DATA INDIKATOR RUMAH SAKIT",,123/SK/DIR/MHKN/I/2026,002/SK/DIR/MHKN/III/2024,12 Januari 2026,,PSQRM,TRUE,
+232,SK Tim Manajemen Fasilitas dan Keselamatan,,124/SK/DIR/MHKN/VI/2026,019/SK/DIR/MHKN/IX/2025,09 Juni 2026,,K3L,TRUE,
+233,SK PENETAPAN TIM MANAJEMEN KESELAMATAN KEBAKARAN GEDUNG (MKKG) DAN KEDARURATAN BENCANA - PERUBAHAN KEDUA ,,125/SK/DIR/MHKN/VI/2026,019/SK/DIR/MHKN/IX/2025,19 Juni 2026,,K3L,TRUE,
+234,,,126/,,,,,FALSE,
+235,SK TIM MANAJEMEN ENERGI DAN LINGKUNGAN,,127/SK/DIR/MHKN/V/2026,042/SK/DIR/MHKN/V/2025,12 Mei 2026 - rev 01,,K3L,TRUE,
+236,PENETAPAN TIM PERSIAPAN DAN IMPLEMENTASI SISTEM MANAJEMEN MUTU LABORATORIUM BERDASARKAN ISO 15189 : 2022,,128/SK/DIR/MHKN,,,,Laboratorium,TRUE,
+237,PENETAPAN TIM PENGELOLA BANK SAMPAH ,,129/SK/DIR/MHKN/VIII/2026,,18 Agustus 2026,,K3L,TRUE,
+238,Penetapan Area Berbahaya dan Berisiko,,130/SK/DIR/MHKN/XI/2025,"031/SK/DIR/MHKN/VIII/2021
+057/REV/SK/DIR/MHKN/XI/2022",17 November 2025,,K3L,TRUE,14/9/2026
+239,SK PEMBERLAKUAN FORMULARIUM TAHUN 2026,,131/SK/DIR/MHKN/X/2026,009/SK/DIR/MHKN/IV/2026,01 Oktober 2026,,Farmasi,TRUE,
+240,SK Tim Akreditasi,,"132/SK/DIR/MHKN/V/2026
+132/SK/DIR/MHKN/IX/2026",025/SK/DIR/MHKN/XI/2025,"12 Mei 2026
+23 September 2026",,,TRUE,"Rubah nomor SK, sebelumnya 015/SK/DIR/MHKN/V/2026, dengan nomor yg terbaru skrg, karna nomor 15 utk SOTK"
+241,PEMBENTUKAN TIM PENURUNAN ANGKA KESAKITAN HIV/AIDS ,,133/SK/DIR/MHKN/XI/2025,,26 November 2025,,PROGNAS-HIV,TRUE,"Dibuat tgl 14/10/2026, backdate thn 2025"
+242,PEDOMAN PELAKSANAAN KELUARGA BERENCANA RUMAH SAKIT,,134/SK/DIR/MHKN/XI/2025,,20 November 2025,,PROGNAS-PKBRS,TRUE,"Dibuat tgl 15/10/2026, backdate thn 2025"
+243,PEDOMAN PELAYANAN HIV/AIDS,,135/SK/DIR/MHKN/XI/2025,,26 November 2025,,,TRUE,
+244,PEDOMAN PROGRAM PENGENDALIAN RESISTANSI ANTIMIKROBA (PPRA),,136/SK/DIR/MHKN/XI/2025,,26 November 2025,,PPRA,,
+245,"PEMBENTUKAN TIM RCA (ROOT CAUSE ANALYSIS) 
+PADA KASUS INFEKSI DAERAH OPERASI PASIEN Ny. S
+WARD 8",,137/SK/DIR/MHKN/X/2026,,05 Oktober 2026,,QRM,,
+246,,,,,,,,,
+247,,,,,,,,,
+248,,,,,,,,,
+249,,,,,,,,,
+250,,,,,,,,,
+251,,,,,,,,,
+252,,,,,,,,,
+253,,,,,,,,,
+254,,,,,,,,,
+255,,,,,,,,,
+256,,,,,,,,,
+257,,,,,,,,,
+258,,,,,,,,,
+259,,,,,,,,,
+260,,,,,,,,,
+261,,,,,,,,,
+262,,,,,,,,,
+263,,,,,,,,,
+264,,,,,,,,,
+265,,,,,,,,,
+266,,,,,,,,,
+267,,,,,,,,,
+268,,,,,,,,,
+,,,,,,,,,
+,,,,,,,,,
+,,,,,,,,,
+,,,,,,,,,
+,,,,,,,,,
+147,Penetapan prosedur koreksi penulisan dalam pengisian rekam medis elektronik dan non elektronik,,,,,,MRMIK,FALSE,
+148,"Penetapan kode diagnosis, kode prosedur, singkatan dan simbol dalam rekam medis",,,,,,MRMIK,FALSE,
+149,Penetapan penentuan otoritas pengisian rekam medis termasuk isi dan format rekam medis,,,,,,MRMIK,FALSE,
+150,"Penetapan penentuan hak akses dalam 
+pelepasan informasi rekam medis",,,,,,MRMIK,FALSE,
+151,"Penetapan jangka waktu penyimpanan berkas rekam medis elektronik, data dan informasi lainnya",,,,,,MRMIK,FALSE,
+152,Penetapan prosedur pemusnahan rekam medis (kertas/elektronik),,,,,,MRMIK,FALSE,
+153,Penetapan Pedoman Sistem Informasi Rumah Sakit ,,,,,,MRMIK,FALSE,
+,Regulasi tentang pelayanan makanan di rumah sakit,,,,,,PPI,,
+,Regulasi pengelolaan pasien bila terjadi ledakan pasien (outbreak) penyakit infeksi air borne,,,,,,PPI,,
+,Regulasi tentang sistem manajemen data terintegrasi antara data surveilans dan data  indikator mutu di Komite/ Tim Penyelenggara Mutu,,,,,,PPI,,
+,Pedoman Akses dan Kesinambungan Pelayanan,,,Sudah ada pedoman pelayanan,,,AKP,,
+,Penetapan kriteria masuk dan keluar pada unit pelayanan khusus/ spesialistik,,,,,,AKP,,

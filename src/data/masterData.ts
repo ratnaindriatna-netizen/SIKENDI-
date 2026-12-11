@@ -1,0 +1,330 @@
+import type { HospitalDocument, UnitMasterEntry } from '../types/qr.ts';
+
+export interface OfficialPokjaDefinition {
+  code: string;
+  name: string;
+  standardCodes: string[];
+}
+
+export interface OfficialCodeRow {
+  no: number;
+  code: string;
+  description: string;
+}
+
+/**
+ * 15 Pokja • 222 Kode Tercatat
+ * Sumber resmi: Timekeeper_Akreditasi_MHKN_A4_Portrait_2_Kolom.pdf
+ */
+export const OFFICIAL_POKJA_LIST: OfficialPokjaDefinition[] = [
+  {
+    code: 'AKP',
+    name: 'Akses & Kesinambungan Pelayanan',
+    standardCodes: [
+      'AKP 1', 'AKP 1.1', 'AKP 1.2', 'AKP 1.3', 'AKP 2', 'AKP 2.1',
+      'AKP 3', 'AKP 3.1', 'AKP 4', 'AKP 5', 'AKP 5.1', 'AKP 5.2',
+      'AKP 5.3', 'AKP 5.4', 'AKP 5.5', 'AKP 5.6', 'AKP 5.7', 'AKP 6',
+    ],
+  },
+  {
+    code: 'HPK',
+    name: 'Hak Pasien & Keluarga',
+    standardCodes: [
+      'HPK 1', 'HPK 1.1', 'HPK 1.2', 'HPK 1.3', 'HPK 1.4', 'HPK 1.5',
+      'HPK 2', 'HPK 2.1', 'HPK 2.2', 'HPK 3', 'HPK 4', 'HPK 4.1', 'HPK 4.2',
+    ],
+  },
+  {
+    code: 'KE',
+    name: 'Komunikasi & Edukasi',
+    standardCodes: ['KE 1', 'KE 2', 'KE 3', 'KE 4', 'KE 5', 'KE 6', 'KE 7'],
+  },
+  {
+    code: 'KPS',
+    name: 'Kualifikasi & Pendidikan Staf',
+    standardCodes: [
+      'KPS 1', 'KPS 2', 'KPS 3', 'KPS 4', 'KPS 5', 'KPS 6', 'KPS 7',
+      'KPS 8', 'KPS 8.1', 'KPS 9', 'KPS 10', 'KPS 10.1', 'KPS 11',
+      'KPS 12', 'KPS 13', 'KPS 14', 'KPS 15', 'KPS 16', 'KPS 17',
+      'KPS 18', 'KPS 19',
+    ],
+  },
+  {
+    code: 'MFK',
+    name: 'Manajemen Fasilitas & Keselamatan',
+    standardCodes: [
+      'MFK 1', 'MFK 2', 'MFK 3', 'MFK 4', 'MFK 5', 'MFK 5.1', 'MFK 6',
+      'MFK 7', 'MFK 8', 'MFK 8.1', 'MFK 8.2', 'MFK 8.2.1', 'MFK 8.3',
+      'MFK 9', 'MFK 10', 'MFK 11',
+    ],
+  },
+  {
+    code: 'MRMIK',
+    name: 'Manajemen Rekam Medis & Informasi Kesehatan',
+    standardCodes: [
+      'MRMIK 1', 'MRMIK 1.3', 'MRMIK 2', 'MRMIK 2.1', 'MRMIK 2.2',
+      'MRMIK 3', 'MRMIK 4', 'MRMIK 5', 'MRMIK 6', 'MRMIK 7', 'MRMIK 8',
+      'MRMIK 9', 'MRMIK 10', 'MRMIK 11', 'MRMIK 12', 'MRMIK 13', 'MRMIK 13.1',
+    ],
+  },
+  {
+    code: 'PAB',
+    name: 'Pelayanan Anestesi & Bedah',
+    standardCodes: [
+      'PAB 1', 'PAB 2', 'PAB 3', 'PAB 3.1', 'PAB 3.2', 'PAB 4', 'PAB 5',
+      'PAB 6', 'PAB 6.1', 'PAB 7', 'PAB 7.1', 'PAB 7.2', 'PAB 7.3', 'PAB 7.4',
+    ],
+  },
+  {
+    code: 'PAP',
+    name: 'Pelayanan & Asuhan Pasien',
+    standardCodes: [
+      'PAP 1', 'PAP 1.1', 'PAP 1.2', 'PAP 2', 'PAP 2.1', 'PAP 2.2',
+      'PAP 2.3', 'PAP 2.4', 'PAP 2.5', 'PAP 2.6', 'PAP 2.7', 'PAP 3',
+      'PAP 4', 'PAP 5',
+    ],
+  },
+  {
+    code: 'PKPO',
+    name: 'Pelayanan Kefarmasian & Penggunaan Obat',
+    standardCodes: [
+      'PKPO 1', 'PKPO 2', 'PKPO 3', 'PKPO 3.1', 'PKPO 3.2', 'PKPO 3.3',
+      'PKPO 4', 'PKPO 4.1', 'PKPO 5', 'PKPO 5.1', 'PKPO 6', 'PKPO 6.1',
+      'PKPO 7', 'PKPO 7.1',
+    ],
+  },
+  {
+    code: 'PMKP',
+    name: 'Peningkatan Mutu & Keselamatan Pasien',
+    standardCodes: [
+      'PMKP 1', 'PMKP 2', 'PMKP 3', 'PMKP 4', 'PMKP 4.1', 'PMKP 5',
+      'PMKP 6', 'PMKP 7', 'PMKP 8', 'PMKP 9', 'PMKP 10', 'PMKP 11',
+    ],
+  },
+  {
+    code: 'PP',
+    name: 'Pengkajian Pasien',
+    standardCodes: [
+      'PP 1', 'PP 1.1', 'PP 1.2', 'PP 1.3', 'PP 2', 'PP 3', 'PP 3.1',
+      'PP 3.2', 'PP 3.3', 'PP 3.4', 'PP 3.5', 'PP 3.6', 'PP 3.7',
+      'PP 3.8', 'PP 3.9', 'PP 4', 'PP 4.1', 'PP 4.2', 'PP 4.3',
+      'PP 4.4', 'PP 4.5',
+    ],
+  },
+  {
+    code: 'PPI',
+    name: 'Pencegahan & Pengendalian Infeksi',
+    standardCodes: [
+      'PPI 1', 'PPI 1.1', 'PPI 2', 'PPI 3', 'PPI 4', 'PPI 4.1', 'PPI 5',
+      'PPI 6', 'PPI 7', 'PPI 7.1', 'PPI 7.2', 'PPI 8', 'PPI 9', 'PPI 10',
+      'PPI 10.1', 'PPI 11', 'PPI 11.1', 'PPI 12', 'PPI 13',
+    ],
+  },
+  {
+    code: 'PROGNAS',
+    name: 'Program Nasional',
+    standardCodes: [
+      'PROGNAS 1', 'PROGNAS 1.1', 'PROGNAS 2', 'PROGNAS 2.1', 'PROGNAS 2.2',
+      'PROGNAS 3', 'PROGNAS 4', 'PROGNAS 4.1', 'PROGNAS 5', 'PROGNAS 5.1',
+      'PROGNAS 6', 'PROGNAS 6.1',
+    ],
+  },
+  {
+    code: 'SKP',
+    name: 'Sasaran Keselamatan Pasien',
+    standardCodes: [
+      'SKP 1', 'SKP 2', 'SKP 3', 'SKP 3.1', 'SKP 4', 'SKP 5', 'SKP 6', 'SKP 6.1',
+    ],
+  },
+  {
+    code: 'TKRS',
+    name: 'Tata Kelola Rumah Sakit',
+    standardCodes: [
+      'TKRS 1', 'TKRS 2', 'TKRS 3', 'TKRS 3.1', 'TKRS 4', 'TKRS 5',
+      'TKRS 6', 'TKRS 7', 'TKRS 7.1', 'TKRS 8', 'TKRS 10', 'TKRS 11',
+      'TKRS 12', 'TKRS 13', 'TKRS 14', 'TKRS 15',
+    ],
+  },
+];
+
+export const TOTAL_OFFICIAL_POKJA_STANDARDS: number = OFFICIAL_POKJA_LIST.reduce(
+  (sum, pokja) => sum + pokja.standardCodes.length,
+  0
+);
+
+/**
+ * 8 Kode Divisi resmi MHKN (Sumber: Kode Divisi, Departemen dan Unit)
+ */
+export const OFFICIAL_DIVISIONS: OfficialCodeRow[] = [
+  { no: 1, code: 'MED', description: 'Medical' },
+  { no: 2, code: 'NUR', description: 'Nursing' },
+  { no: 3, code: 'ANCL', description: 'Ancillary' },
+  { no: 4, code: 'BO', description: 'Business Office' },
+  { no: 5, code: 'CMR', description: 'Commercial' },
+  { no: 6, code: 'FA', description: 'Finance Accounting' },
+  { no: 7, code: 'FGA', description: 'FMS-GA' },
+  { no: 8, code: 'MLN', description: 'Mayapada Laboratory Network' },
+];
+
+export const OFFICIAL_DIVISION_CODES: OfficialCodeRow[] = OFFICIAL_DIVISIONS;
+
+/**
+ * 40 Kode Departemen dan Unit resmi MHKN (Sumber: Kode Divisi, Departemen dan Unit)
+ */
+export const OFFICIAL_DEPARTMENT_UNIT_CODES: OfficialCodeRow[] = [
+  { no: 1, code: 'ACC', description: 'Accounting' },
+  { no: 2, code: 'ADM', description: 'Admission' },
+  { no: 3, code: 'BD', description: 'Bank Darah' },
+  { no: 4, code: 'CC', description: 'Customer Care' },
+  { no: 5, code: 'CRU', description: 'Clinical Research Unit' },
+  { no: 6, code: 'FIN', description: 'Finance' },
+  { no: 7, code: 'FMS', description: 'Facility Management Safety' },
+  { no: 8, code: 'GA', description: 'General Affair' },
+  { no: 9, code: 'HCT', description: 'Human Capital' },
+  { no: 10, code: 'HD', description: 'Haemodialysis' },
+  { no: 11, code: 'HIV-AIDS', description: 'Tim HIV-AIDS (Prognas)' },
+  { no: 12, code: 'HKP', description: 'Housekeeping' },
+  { no: 13, code: 'ICA', description: 'Admission Corporate' },
+  { no: 14, code: 'ICA', description: 'Insurance Corporate Account' },
+  { no: 15, code: 'IT', description: 'Information Technology' },
+  { no: 16, code: 'K3', description: 'K3 (Kesehatan dan Keselamatan Kerja)' },
+  { no: 17, code: 'KEH', description: 'Komite Etik dan Hukum' },
+  { no: 18, code: 'KL', description: 'Kesehatan Lingkungan' },
+  { no: 19, code: 'KOMKEP', description: 'Komite Keperawatan' },
+  { no: 20, code: 'KOMMED', description: 'Komite Medis' },
+  { no: 21, code: 'KPRA', description: 'Komite Pengendalian Resistensi Antimikroba' },
+  { no: 22, code: 'KSR', description: 'Kasir' },
+  { no: 23, code: 'KTKL', description: 'Komite Tenaga Kesehatan lain' },
+  { no: 24, code: 'LAB', description: 'Laboratorium' },
+  { no: 25, code: 'LGL', description: 'Legal' },
+  { no: 26, code: 'LOG', description: 'Logistik' },
+  { no: 27, code: 'MER', description: 'Medical Rehabilitation' },
+  { no: 28, code: 'MOD', description: 'Manager on Duty' },
+  { no: 29, code: 'MR', description: 'Medical Record' },
+  { no: 30, code: 'ND', description: 'Nutrition & Dietetics (Gizi)' },
+  { no: 31, code: 'PCI', description: 'Komite Pencegahan dan Pengendalian Infeksi' },
+  { no: 32, code: 'PDS', description: 'Patient Doctor Services' },
+  { no: 33, code: 'PHA', description: 'Farmasi' },
+  { no: 34, code: 'PR', description: 'Patient Relation' },
+  { no: 35, code: 'PRM', description: 'Panitia Rekam Medis' },
+  { no: 36, code: 'PUR', description: 'Procurement/Purchasing' },
+  { no: 37, code: 'QRM', description: 'Quality and Risk Management' },
+  { no: 38, code: 'RAD', description: 'Radiologi' },
+  { no: 39, code: 'REG', description: 'Registrasi' },
+  { no: 40, code: 'TB - DOTS', description: 'Tim TB DOTS (Prognas)' },
+];
+
+/**
+ * Daftar Master Unit Resmi MHKN (31 unit terstandar + kode resmi sesuai tabel Kode Divisi, Departemen dan Unit).
+ * Unit lama pada dokumen eksisting (mis. ICU, Keperawatan, FMS/GA) tetap dipertahankan tanpa dihapus.
+ */
+export const DEFAULT_MASTER_UNITS: UnitMasterEntry[] = [
+  { id: 'unit-legal', code: 'LGL', name: 'Legal', divisionCode: 'BO', active: true },
+  { id: 'unit-fms-ga', code: 'FGA', name: 'FMS & GA', divisionCode: 'FGA', active: true },
+  { id: 'unit-cssd', code: 'CSSD', name: 'CSSD', divisionCode: 'ANCL', active: true },
+  { id: 'unit-finance', code: 'FIN', name: 'Finance', divisionCode: 'FA', active: true },
+  { id: 'unit-rm', code: 'MR', name: 'Rekam Medis', divisionCode: 'ANCL', active: true },
+  { id: 'unit-pr', code: 'PR', name: 'Patient Relation', divisionCode: 'CMR', active: true },
+  { id: 'unit-it', code: 'IT', name: 'IT', divisionCode: 'BO', active: true },
+  { id: 'unit-commercial', code: 'CMR', name: 'Commercial', divisionCode: 'CMR', active: true },
+  { id: 'unit-farmasi', code: 'PHA', name: 'Farmasi', divisionCode: 'ANCL', active: true },
+  { id: 'unit-nd', code: 'ND', name: 'Nutrition & Dietetic', divisionCode: 'ANCL', active: true },
+  { id: 'unit-medis', code: 'MED', name: 'Medis', divisionCode: 'MED', active: true },
+  { id: 'unit-radiologi', code: 'RAD', name: 'Radiologi', divisionCode: 'ANCL', active: true },
+  { id: 'unit-rehab', code: 'MER', name: 'Rehabilitasi Medik', divisionCode: 'ANCL', active: true },
+  { id: 'unit-intensif', code: 'INT', name: 'Intensif', divisionCode: 'NUR', active: true },
+  { id: 'unit-nq', code: 'NQ', name: 'Nursing Quality', divisionCode: 'NUR', active: true },
+  { id: 'unit-mmck', code: 'MMCK', name: 'MMCK', divisionCode: 'NUR', active: true },
+  { id: 'unit-ldr', code: 'LDR', name: 'LDR', divisionCode: 'NUR', active: true },
+  { id: 'unit-ipd8', code: 'IPD8', name: 'IPD 8', divisionCode: 'NUR', active: true },
+  { id: 'unit-ipd7', code: 'IPD7', name: 'IPD 7', divisionCode: 'NUR', active: true },
+  { id: 'unit-ipd5', code: 'IPD5', name: 'IPD 5', divisionCode: 'NUR', active: true },
+  { id: 'unit-hd', code: 'HD', name: 'Hemodialisis', divisionCode: 'NUR', active: true },
+  { id: 'unit-cathlab', code: 'CATH', name: 'Cathlab', divisionCode: 'NUR', active: true },
+  { id: 'unit-ot', code: 'OT', name: 'OT', divisionCode: 'NUR', active: true },
+  { id: 'unit-igd', code: 'IGD', name: 'IGD', divisionCode: 'MED', active: true },
+  { id: 'unit-opd', code: 'OPD', name: 'OPD', divisionCode: 'NUR', active: true },
+  { id: 'unit-purchasing', code: 'PUR', name: 'Purchasing', divisionCode: 'FA', active: true },
+  { id: 'unit-hc', code: 'HCT', name: 'HC', divisionCode: 'BO', active: true },
+  { id: 'unit-qr', code: 'QRM', name: 'QR', divisionCode: 'BO', active: true },
+  { id: 'unit-cru', code: 'CRU', name: 'CRU', divisionCode: 'MED', active: true },
+  { id: 'unit-lab', code: 'LAB', name: 'Laboratorium', divisionCode: 'MLN', active: true },
+  { id: 'unit-ppi', code: 'PCI', name: 'PPI', divisionCode: 'MED', active: true },
+];
+
+export const OFFICIAL_UNIT_NAMES: string[] = DEFAULT_MASTER_UNITS.map((u) => u.name);
+
+export const LEGACY_UNIT_CODES: Record<string, string> = {
+  ICU: 'ICU',
+  Keperawatan: 'KEP',
+  'FMS/GA': 'FMS',
+};
+
+/**
+ * Mengembalikan seluruh unit aktif dari master data + unit lama yang masih melekat
+ * pada dokumen eksisting (tanpa menghapus atau memindahkan data lama).
+ */
+export function getAllAvailableUnits(
+  masterUnits: UnitMasterEntry[] = DEFAULT_MASTER_UNITS,
+  documents: Pick<HospitalDocument, 'unit'>[] = []
+): string[] {
+  const seen = new Set<string>();
+  const ordered: string[] = [];
+
+  for (const entry of masterUnits) {
+    if (!entry.active) continue;
+    const clean = entry.name.trim();
+    if (clean && !seen.has(clean)) {
+      seen.add(clean);
+      ordered.push(clean);
+    }
+  }
+
+  for (const doc of documents) {
+    const clean = (doc.unit ?? '').trim();
+    if (clean && !seen.has(clean)) {
+      seen.add(clean);
+      ordered.push(clean);
+    }
+  }
+
+  return ordered;
+}
+
+/**
+ * Resolusi kode unit resmi berdasarkan Master Unit & Tabel Kode Divisi/Departemen/Unit MHKN.
+ */
+export function resolveUnitCode(
+  unitName: string,
+  masterUnits: UnitMasterEntry[] = DEFAULT_MASTER_UNITS
+): string {
+  const clean = (unitName ?? '').trim();
+  if (!clean) return 'UNIT';
+
+  const fromMaster = masterUnits.find(
+    (u) => u.name.toLowerCase() === clean.toLowerCase() || u.code.toLowerCase() === clean.toLowerCase()
+  );
+  if (fromMaster) return fromMaster.code;
+
+  if (LEGACY_UNIT_CODES[clean]) return LEGACY_UNIT_CODES[clean];
+
+  const fromDeptTable = OFFICIAL_DEPARTMENT_UNIT_CODES.find(
+    (row) =>
+      row.description.toLowerCase() === clean.toLowerCase() ||
+      row.code.toLowerCase() === clean.toLowerCase()
+  );
+  if (fromDeptTable) return fromDeptTable.code;
+
+  const fromDivTable = OFFICIAL_DIVISIONS.find(
+    (row) =>
+      row.description.toLowerCase() === clean.toLowerCase() ||
+      row.code.toLowerCase() === clean.toLowerCase()
+  );
+  if (fromDivTable) return fromDivTable.code;
+
+  const fallback = clean
+    .replace(/[^A-Za-z0-9]+/g, '')
+    .toUpperCase()
+    .slice(0, 5);
+  return fallback || 'UNIT';
+}

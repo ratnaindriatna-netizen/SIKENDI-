@@ -1,0 +1,332 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: -apple-system, BlinkMacSystemFont, "Plus Jakarta Sans", "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Official Mayapada Hospital Kuningan (MHKN) Palette */
+  --color-mayapada-blue: #0065a4;
+  --color-mayapada-blue-dark: #004e82;
+  --color-mayapada-sky: #0ea5e9;
+  --color-mayapada-green: #00a63e;
+  --color-mayapada-green-bright: #16a34a;
+  --color-mayapada-canvas: #f0f6fc;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+    background-color: #f0f6fc;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    overflow-x: hidden;
+    background-color: #f0f6fc;
+    color: #0f172a;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Hide rigid browser scrollbars while keeping smooth horizontal touch/wheel scroll */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Subtle thin scrollbar for dashboard monitoring tables & lists */
+.dashboard-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(0, 101, 164, 0.24) transparent;
+}
+.dashboard-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.dashboard-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.dashboard-scroll::-webkit-scrollbar-thumb {
+  background: rgba(0, 101, 164, 0.22);
+  border-radius: 9999px;
+}
+.dashboard-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(0, 101, 164, 0.38);
+}
+
+/* Apple iOS Liquid Glass / Frosted Glass (Light Vibrancy) Material */
+.ios-glass,
+.glass-panel {
+  background: linear-gradient(
+    145deg,
+    rgba(255, 255, 255, 0.72) 0%,
+    rgba(255, 255, 255, 0.56) 100%
+  );
+  backdrop-filter: blur(28px) saturate(165%);
+  -webkit-backdrop-filter: blur(28px) saturate(165%);
+  border: 1px solid rgba(255, 255, 255, 0.8);
+  box-shadow:
+    0 8px 32px rgba(0, 101, 164, 0.08),
+    inset 0 1px 1px rgba(255, 255, 255, 0.92);
+  border-radius: 24px;
+}
+
+.ios-glass-subtle {
+  background: rgba(255, 255, 255, 0.52);
+  backdrop-filter: blur(22px) saturate(150%);
+  -webkit-backdrop-filter: blur(22px) saturate(150%);
+  border: 1px solid rgba(255, 255, 255, 0.78);
+  box-shadow:
+    0 4px 20px rgba(0, 101, 164, 0.06),
+    inset 0 1px 0 rgba(255, 255, 255, 0.85);
+}
+
+/* iOS Sheet / Vibrancy Modal Surface */
+.ios-sheet {
+  background: linear-gradient(
+    160deg,
+    rgba(255, 255, 255, 0.88) 0%,
+    rgba(248, 252, 255, 0.82) 100%
+  );
+  backdrop-filter: blur(42px) saturate(180%);
+  -webkit-backdrop-filter: blur(42px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.92);
+  box-shadow:
+    0 24px 64px rgba(0, 78, 130, 0.16),
+    0 4px 16px rgba(0, 101, 164, 0.08),
+    inset 0 1px 1px rgba(255, 255, 255, 0.96);
+  border-radius: 32px;
+}
+
+/* iOS Segmented Control Container */
+.ios-segmented {
+  background: rgba(255, 255, 255, 0.48);
+  backdrop-filter: blur(24px) saturate(155%);
+  -webkit-backdrop-filter: blur(24px) saturate(155%);
+  border: 1px solid rgba(255, 255, 255, 0.78);
+  box-shadow:
+    0 4px 18px rgba(0, 101, 164, 0.06),
+    inset 0 1px 1px rgba(255, 255, 255, 0.85);
+  border-radius: 9999px;
+}
+
+/* Subtle translucent grid pattern for Frosted Hero Banners */
+.hero-grid-pattern {
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.09) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.09) 1px, transparent 1px);
+  background-size: 28px 28px;
+}
+
+/* iOS Luminous Mesh Wallpaper floating ambient blobs */
+@keyframes meshFloatA {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(42px, -30px, 0) scale(1.09);
+  }
+}
+
+@keyframes meshFloatB {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(-46px, 34px, 0) scale(1.12);
+  }
+}
+
+@keyframes meshFloatC {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(28px, 38px, 0) scale(0.95);
+  }
+}
+
+@keyframes meshFloatD {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(-30px, -24px, 0) scale(1.06);
+  }
+}
+
+.animate-aurora-a {
+  animation: meshFloatA 20s ease-in-out infinite;
+}
+
+.animate-aurora-b {
+  animation: meshFloatB 24s ease-in-out infinite;
+}
+
+.animate-aurora-c {
+  animation: meshFloatC 28s ease-in-out infinite;
+}
+
+.animate-aurora-d {
+  animation: meshFloatD 22s ease-in-out infinite;
+}
+
+/* Gentle breathing motion for Dashboard KPI cards */
+@keyframes kpiFloat {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-2.5px);
+  }
+}
+
+.animate-kpi-breathe {
+  animation: kpiFloat 6.5s ease-in-out infinite;
+}
+
+/* Luminous shimmer sweep on hover for pill CTAs */
+.btn-shimmer {
+  position: relative;
+  overflow: hidden;
+}
+
+.btn-shimmer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform: translateX(-125%) skewX(-18deg);
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.58) 50%,
+    transparent 100%
+  );
+  transition: transform 0.65s cubic-bezier(0.16, 1, 0.3, 1);
+  pointer-events: none;
+}
+
+.btn-shimmer:hover::after {
+  transform: translateX(125%) skewX(-18deg);
+}
+
+/* Biometric Scanner Sweep Line */
+@keyframes bioScanSweep {
+  0% {
+    transform: translateY(-32px);
+    opacity: 0.25;
+  }
+  50% {
+    transform: translateY(32px);
+    opacity: 0.95;
+  }
+  100% {
+    transform: translateY(-32px);
+    opacity: 0.25;
+  }
+}
+
+.animate-bio-sweep {
+  animation: bioScanSweep 1.6s ease-in-out infinite;
+}
+
+/* Subtle one-shot notification bell shake (does not loop or blink continuously) */
+@keyframes bellRing {
+  0%, 100% {
+    transform: rotate(0deg);
+  }
+  15% {
+    transform: rotate(14deg);
+  }
+  30% {
+    transform: rotate(-12deg);
+  }
+  45% {
+    transform: rotate(9deg);
+  }
+  60% {
+    transform: rotate(-6deg);
+  }
+  75% {
+    transform: rotate(3deg);
+  }
+}
+
+.animate-bell-ring {
+  transform-origin: top center;
+  animation: bellRing 0.75s ease-in-out 1;
+}
+
+/* Gentle, calm celestial animations for Dashboard Hero Banner (disabled under prefers-reduced-motion) */
+@keyframes heroSunFloat {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-2.5px);
+  }
+}
+
+@keyframes heroRaySpin {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes heroCloudDrift {
+  0%, 100% {
+    transform: translateX(0px);
+  }
+  50% {
+    transform: translateX(3px);
+  }
+}
+
+@keyframes heroStarTwinkle {
+  0%, 100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.animate-hero-sun-float {
+  animation: heroSunFloat 7s ease-in-out infinite;
+}
+
+.animate-hero-ray-spin {
+  animation: heroRaySpin 48s linear infinite;
+}
+
+.animate-hero-cloud-drift {
+  animation: heroCloudDrift 11s ease-in-out infinite;
+}
+
+.animate-hero-star-twinkle {
+  animation: heroStarTwinkle 4.5s ease-in-out infinite;
+}
+
+.animate-hero-star-twinkle-delayed {
+  animation: heroStarTwinkle 5.5s ease-in-out 1.8s infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

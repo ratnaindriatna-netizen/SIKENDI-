@@ -1,0 +1,402 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Pillar 0: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // Phase 3: Reusable Hardened Global Primitives
+    // =========================================================================
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function verifiedEmailLower() {
+      return request.auth.token.email is string ? request.auth.token.email.lower() : '';
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && verifiedEmailLower() == 'ratna.indriatna@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin()
+        || (isVerifiedUser() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function isActiveStaff() {
+      return isVerifiedUser()
+        && exists(/databases/$(database)/documents/staff_directory/$(request.auth.uid))
+        && get(/databases/$(database)/documents/staff_directory/$(request.auth.uid)).data.active == true;
+    }
+
+    function isNonReadOnlyStaff() {
+      return isActiveStaff()
+        && get(/databases/$(database)/documents/staff_directory/$(request.auth.uid)).data.role != 'direktur';
+    }
+
+    function isValidRole(role) {
+      return role is string && role in ['admin_qr', 'kanit', 'kadep', 'kadiv', 'direktur'];
+    }
+
+    function isValidPositionLevel(pos) {
+      return pos is string && pos in ['admin_qr', 'kanit', 'kadept', 'kadiv', 'direktur', 'staff'];
+    }
+
+    function isValidDocCategory(cat) {
+      return cat is string && cat in [
+        'Kebijakan',
+        'Pedoman',
+        'Panduan',
+        'SPO',
+        'SK',
+        'Program Kerja',
+        'Laporan Evaluasi'
+      ];
+    }
+
+    function isValidDocStage(stage) {
+      return stage is string && stage in [
+        'draft',
+        'kadep_review',
+        'kadiv_review',
+        'qr_review',
+        'ready_to_print',
+        'evaluation',
+        'archived'
+      ];
+    }
+
+    function isNonTerminalContributorStage(stage) {
+      return stage is string && stage in [
+        'draft',
+        'kadep_review',
+        'kadiv_review',
+        'qr_review',
+        'ready_to_print'
+      ];
+    }
+
+    function isValidStringList(listVal, maxItems) {
+      return listVal is list
+        && listVal.size() <= maxItems
+        && (listVal.size() == 0 || (listVal[0] is string && listVal[0].size() >= 1 && listVal[0].size() <= 80));
+    }
+
+    // =========================================================================
+    // Phase 4: Validation Blueprints (Synchronized with firebase-blueprint.json)
+    // =========================================================================
+    function isValidAdminRecord(data, docId) {
+      return data.keys().hasAll(['uid', 'email', 'grantedByUid', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'grantedByUid', 'createdAt'])
+        && isValidId(data.uid)
+        && data.uid == docId
+        && data.email is string && data.email.size() >= 5 && data.email.size() <= 160
+        && isValidId(data.grantedByUid)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPortalAccount(data, docId) {
+      return data.keys().hasAll([
+          'id', 'name', 'email', 'role', 'positionLevel', 'title',
+          'unit', 'active', 'createdByUid', 'createdDate', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'name', 'email', 'role', 'positionLevel', 'title',
+          'unit', 'managedUnits', 'active', 'createdByUid', 'createdDate', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == docId
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.email is string && data.email.size() >= 5 && data.email.size() <= 160
+        && isValidRole(data.role)
+        && isValidPositionLevel(data.positionLevel)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 80
+        && (!('managedUnits' in data) || isValidStringList(data.managedUnits, 40))
+        && data.active is bool
+        && isValidId(data.createdByUid)
+        && data.createdDate is string && data.createdDate.size() >= 8 && data.createdDate.size() <= 32
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStaffDirectoryEntry(data, docId) {
+      return data.keys().hasAll(['uid', 'accountId', 'role', 'unit', 'active', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'accountId', 'role', 'unit', 'active', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == docId
+        && isValidId(data.accountId)
+        && isValidRole(data.role)
+        && data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 80
+        && data.active is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPortalUnit(data, docId) {
+      return data.keys().hasAll(['id', 'name', 'code', 'active', 'ownerUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'code', 'division', 'active', 'ownerUid', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.id == docId
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.code is string && data.code.size() >= 1 && data.code.size() <= 24
+        && (!('division' in data) || (data.division is string && data.division.size() <= 120))
+        && data.active is bool
+        && isValidId(data.ownerUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPortalDocument(data, docId) {
+      return data.keys().hasAll([
+          'id', 'docNumber', 'sequenceNumber', 'title', 'category', 'unit', 'version',
+          'inputType', 'description', 'tags', 'stage', 'visibility', 'createdBy',
+          'ownerUid', 'effectiveDate', 'expiryDate', 'createdAtDate', 'lastReviewedAt',
+          'distributed', 'socialized', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'docNumber', 'sequenceNumber', 'title', 'category', 'unit', 'version',
+          'inputType', 'description', 'tags', 'stage', 'workflowSubStatus', 'visibility',
+          'createdBy', 'ownerUid', 'effectiveDate', 'expiryDate', 'createdAtDate',
+          'lastReviewedAt', 'distributed', 'socialized', 'wordFileName', 'pdfFileName',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == docId
+        && data.docNumber is string && data.docNumber.size() >= 1 && data.docNumber.size() <= 120
+        && data.sequenceNumber is number && data.sequenceNumber >= 0 && data.sequenceNumber <= 999999
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 240
+        && isValidDocCategory(data.category)
+        && data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 80
+        && data.version is string && data.version.size() >= 1 && data.version.size() <= 32
+        && data.inputType is string && data.inputType in ['upload', 'builder', 'blank_form']
+        && data.description is string && data.description.size() <= 2000
+        && isValidStringList(data.tags, 25)
+        && isValidDocStage(data.stage)
+        && (!('workflowSubStatus' in data) || (data.workflowSubStatus is string && data.workflowSubStatus.size() <= 80))
+        && data.visibility is string && data.visibility in ['hospital_staff', 'unit_only']
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 120
+        && isValidId(data.ownerUid)
+        && data.effectiveDate is string && data.effectiveDate.size() <= 32
+        && data.expiryDate is string && data.expiryDate.size() <= 32
+        && data.createdAtDate is string && data.createdAtDate.size() <= 32
+        && data.lastReviewedAt is string && data.lastReviewedAt.size() <= 32
+        && data.distributed is bool
+        && data.socialized is bool
+        && (!('wordFileName' in data) || (data.wordFileName is string && data.wordFileName.size() <= 240))
+        && (!('pdfFileName' in data) || (data.pdfFileName is string && data.pdfFileName.size() <= 240))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function matchesApprovedPortalAccount(data) {
+      let acctPath = /databases/$(database)/documents/portal_accounts/$(data.accountId);
+      return exists(acctPath)
+        && get(acctPath).data.active == true
+        && get(acctPath).data.email.lower() == verifiedEmailLower()
+        && get(acctPath).data.role == data.role
+        && get(acctPath).data.unit == data.unit;
+    }
+
+    // =========================================================================
+    // Collection Rules (All 5 Blueprint Collections)
+    // =========================================================================
+
+    // 1. /admins/{userId}
+    match /admins/{userId} {
+      allow get: if isVerifiedUser() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isVerifiedUser() && isAdmin();
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidAdminRecord(incoming(), userId)
+        && incoming().grantedByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && isAdmin();
+      allow update: if false;
+      allow delete: if isVerifiedUser()
+        && isValidId(userId)
+        && userId != request.auth.uid
+        && isAdmin();
+    }
+
+    // 2. /portal_accounts/{accountId} (Contains PII email — strictly Admin or matching verified email)
+    match /portal_accounts/{accountId} {
+      allow get: if isVerifiedUser()
+        && isValidId(accountId)
+        && (existing().email.lower() == verifiedEmailLower() || isAdmin());
+      allow list: if isVerifiedUser()
+        && (existing().email.lower() == verifiedEmailLower() || isAdmin());
+      allow create: if isVerifiedUser()
+        && isValidId(accountId)
+        && isValidPortalAccount(incoming(), accountId)
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isVerifiedUser()
+        && isValidId(accountId)
+        && isValidPortalAccount(incoming(), accountId)
+        && incoming().id == existing().id
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'email', 'role', 'positionLevel', 'title',
+          'unit', 'managedUnits', 'active', 'updatedAt'
+        ])
+        && isAdmin();
+      allow delete: if isVerifiedUser()
+        && isValidId(accountId)
+        && isAdmin();
+    }
+
+    // 3. /staff_directory/{userId} (PII-free active staff identity binding)
+    match /staff_directory/{userId} {
+      allow get: if isVerifiedUser() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isVerifiedUser() && isAdmin();
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidStaffDirectoryEntry(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isOwner(userId)
+            && incoming().active == true
+            && matchesApprovedPortalAccount(incoming())
+          )
+        );
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidStaffDirectoryEntry(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'accountId', 'role', 'unit', 'active', 'updatedAt'
+        ])
+        && (
+          isAdmin()
+          || (
+            isOwner(userId)
+            && incoming().active == true
+            && matchesApprovedPortalAccount(incoming())
+          )
+        );
+      allow delete: if isVerifiedUser() && isValidId(userId) && isAdmin();
+    }
+
+    // 4. /portal_units/{unitId}
+    match /portal_units/{unitId} {
+      allow get: if isVerifiedUser()
+        && isValidId(unitId)
+        && (isAdmin() || (existing().active == true && isActiveStaff()));
+      allow list: if isVerifiedUser()
+        && (isAdmin() || (existing().active == true && isActiveStaff()));
+      allow create: if isVerifiedUser()
+        && isValidId(unitId)
+        && isValidPortalUnit(incoming(), unitId)
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isVerifiedUser()
+        && isValidId(unitId)
+        && isValidPortalUnit(incoming(), unitId)
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'code', 'division', 'active', 'updatedAt'
+        ])
+        && isAdmin();
+      allow delete: if isVerifiedUser() && isValidId(unitId) && isAdmin();
+    }
+
+    // 5. /portal_documents/{docId}
+    match /portal_documents/{docId} {
+      allow get: if isVerifiedUser()
+        && isValidId(docId)
+        && (
+          existing().ownerUid == request.auth.uid
+          || isAdmin()
+          || (existing().visibility == 'hospital_staff' && isActiveStaff())
+        );
+      allow list: if isVerifiedUser()
+        && (
+          existing().ownerUid == request.auth.uid
+          || isAdmin()
+          || (existing().visibility == 'hospital_staff' && isActiveStaff())
+        );
+      allow create: if isVerifiedUser()
+        && isValidId(docId)
+        && isValidPortalDocument(incoming(), docId)
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (isNonReadOnlyStaff() && isNonTerminalContributorStage(incoming().stage))
+        );
+      allow update: if isVerifiedUser()
+        && isValidId(docId)
+        && isValidPortalDocument(incoming(), docId)
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Tier 1: Admin QR full controlled update (includes terminal-state override)
+          (
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'docNumber', 'sequenceNumber', 'title', 'category', 'unit', 'version',
+              'inputType', 'description', 'tags', 'stage', 'workflowSubStatus', 'visibility',
+              'effectiveDate', 'expiryDate', 'lastReviewedAt', 'distributed', 'socialized',
+              'wordFileName', 'pdfFileName', 'updatedAt'
+            ])
+          )
+          ||
+          // Tier 2: Non-read-only document owner editing non-archived draft/workflow fields (no self-release/archive)
+          (
+            existing().stage != 'archived'
+            && existing().ownerUid == request.auth.uid
+            && isNonTerminalContributorStage(incoming().stage)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'description', 'tags', 'version', 'stage', 'workflowSubStatus',
+              'effectiveDate', 'expiryDate', 'wordFileName', 'pdfFileName', 'updatedAt'
+            ])
+            && isNonReadOnlyStaff()
+          )
+        );
+      allow delete: if isVerifiedUser() && isValidId(docId) && isAdmin();
+    }
+  }
+}
