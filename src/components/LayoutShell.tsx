@@ -527,7 +527,7 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
             >
               <Search className="w-4 h-4 text-[#0065A4] shrink-0" />
               <span className="hidden xl:inline text-xs font-medium text-slate-600">
-                Spotlight Cari...
+                Search All Document
               </span>
               <kbd className="hidden md:inline-flex items-center rounded-full border border-slate-200/80 bg-white/90 px-2 py-0.5 font-mono text-[10px] font-semibold text-slate-500">
                 ⌘K
