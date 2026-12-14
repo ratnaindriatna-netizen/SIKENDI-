@@ -322,7 +322,7 @@ export const AuditLogView: React.FC = () => {
   };
 
   return (
-    <div className="space-y-6 min-w-0 max-w-full">
+    <div data-sikendi-corporate="true" className="space-y-6 min-w-0 max-w-full">
       <PageHeroBanner
         eyebrow="Kepatuhan & Jejak Audit Sistem · Khusus Admin QR MHKN"
         title="Document Audit Log"

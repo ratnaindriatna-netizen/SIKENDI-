@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useId, useState } from 'react';
 import {
   Bell,
   CalendarClock,
@@ -99,6 +99,78 @@ function getInitials(name: string): string {
   if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
   return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
 }
+
+const SidebarGradientWave: React.FC = () => {
+  const uid = useId().replace(/:/g, '');
+  const backId = `sbWaveBack-${uid}`;
+  const mainId = `sbWaveMain-${uid}`;
+  const deepId = `sbWaveDeep-${uid}`;
+  const sheenId = `sbWaveSheen-${uid}`;
+
+  return (
+    <div
+      aria-hidden="true"
+      className="pointer-events-none select-none absolute inset-x-0 bottom-0 z-0 h-[118px] overflow-hidden"
+    >
+      <svg
+        viewBox="0 0 272 118"
+        preserveAspectRatio="none"
+        className="w-full h-full block"
+        fill="none"
+      >
+        <defs>
+          <linearGradient id={backId} x1="0%" y1="15%" x2="100%" y2="85%">
+            <stop offset="0%" stopColor="#1F7BC4" stopOpacity="0.28" />
+            <stop offset="48%" stopColor="#0EA5C6" stopOpacity="0.32" />
+            <stop offset="82%" stopColor="#14A3A0" stopOpacity="0.28" />
+            <stop offset="100%" stopColor="#5EEAD4" stopOpacity="0.16" />
+          </linearGradient>
+          <linearGradient id={mainId} x1="0%" y1="28%" x2="100%" y2="88%">
+            <stop offset="0%" stopColor="#0B3A75" stopOpacity="0.90" />
+            <stop offset="40%" stopColor="#1F7BC4" stopOpacity="0.86" />
+            <stop offset="74%" stopColor="#0EA5C6" stopOpacity="0.82" />
+            <stop offset="100%" stopColor="#14A3A0" stopOpacity="0.74" />
+          </linearGradient>
+          <linearGradient id={deepId} x1="0%" y1="38%" x2="100%" y2="100%">
+            <stop offset="0%" stopColor="#072956" stopOpacity="0.88" />
+            <stop offset="46%" stopColor="#0B3A75" stopOpacity="0.76" />
+            <stop offset="80%" stopColor="#0E7490" stopOpacity="0.48" />
+            <stop offset="100%" stopColor="#14A3A0" stopOpacity="0.20" />
+          </linearGradient>
+          <linearGradient id={sheenId} x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stopColor="#BAE6FD" stopOpacity="0.34" />
+            <stop offset="52%" stopColor="#67E8F9" stopOpacity="0.24" />
+            <stop offset="100%" stopColor="#5EEAD4" stopOpacity="0.06" />
+          </linearGradient>
+        </defs>
+
+        {/* Layer 1: Soft translucent sky-cyan/teal veil flowing left-bottom to right */}
+        <path
+          d="M0 14 C64 2, 128 52, 206 72 C236 80, 256 82, 272 78 L272 118 L0 118 Z"
+          fill={`url(#${backId})`}
+        />
+
+        {/* Layer 2: Main sweeping Deep Blue Corporate -> Bright Blue -> Cyan -> Teal wave */}
+        <path
+          d="M0 26 C72 16, 126 66, 204 86 C236 95, 256 97, 272 92 L272 118 L0 118 Z"
+          fill={`url(#${mainId})`}
+        />
+
+        {/* Layer 3: Sculptural deep navy bottom-left fold */}
+        <path
+          d="M0 50 C62 42, 114 82, 184 102 C222 112, 250 113, 272 109 L272 118 L0 118 Z"
+          fill={`url(#${deepId})`}
+        />
+
+        {/* Subtle luminous silk crest highlight */}
+        <path
+          d="M0 26 C72 16, 126 66, 204 86 C236 95, 256 97, 272 92 C255 100, 234 99, 200 91 C122 72, 68 24, 0 34 Z"
+          fill={`url(#${sheenId})`}
+        />
+      </svg>
+    </div>
+  );
+};
 
 export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
   const {
@@ -224,11 +296,13 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
 
       {/* Desktop Floating Light Frosted Glass Sidebar */}
       <aside className="hidden lg:flex lg:flex-col lg:w-[272px] lg:fixed lg:inset-y-3 lg:left-3 z-30 ios-glass rounded-[28px] overflow-hidden">
-        <div className="px-4 py-4 border-b border-white/70 shrink-0 bg-white/30">
+        <SidebarGradientWave />
+
+        <div className="relative z-10 px-4 py-4 border-b border-white/70 shrink-0 bg-white/30">
           <MayapadaLogo variant="sidebar" />
         </div>
 
-        <nav aria-label="Menu Utama" className="flex-1 px-3 py-4 space-y-1.5 overflow-y-auto no-scrollbar">
+        <nav aria-label="Menu Utama" className="relative z-10 shrink min-h-0 px-3 py-4 space-y-1.5 overflow-y-auto no-scrollbar">
           <p className="px-3.5 pb-1 text-[11px] font-semibold tracking-wide text-slate-500">
             Portal Quality &amp; Risk
           </p>
@@ -244,14 +318,14 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
                 aria-current={isActive ? 'page' : undefined}
                 className={`relative w-full flex items-center justify-between gap-2.5 rounded-full px-4 py-2.5 text-[13.5px] transition-all duration-200 whitespace-nowrap ${
                   isActive
-                    ? 'bg-gradient-to-r from-[#0065A4] to-[#0284C7] text-white font-semibold shadow-[0_6px_20px_rgba(0,101,164,0.32)]'
-                    : 'text-slate-700 font-medium hover:bg-white/65 hover:text-[#0065A4]'
+                    ? 'sikendi-nav-active text-white font-semibold'
+                    : 'text-slate-700 font-medium hover:bg-white/65 hover:text-[#0B3A75]'
                 }`}
               >
                 <span className="flex items-center gap-2.5 min-w-0">
                   <Icon
                     className={`w-4 h-4 shrink-0 ${
-                      isActive ? 'text-white' : 'text-[#0065A4]/80'
+                      isActive ? 'text-white' : 'text-[#145DA0]/85'
                     }`}
                   />
                   <span className="truncate">{meta.label}</span>
@@ -261,7 +335,7 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
                     className={`font-mono text-[11px] tabular-nums px-2 py-0.5 rounded-full font-semibold ${
                       isActive
                         ? 'bg-white/25 text-white'
-                        : 'bg-[#0065A4]/12 text-[#0065A4]'
+                        : 'bg-[#0B3A75]/10 text-[#0B3A75]'
                     }`}
                   >
                     {pendingWorkflowCount}
@@ -273,10 +347,10 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
         </nav>
 
         {/* Bottom-Left Authenticated Profile Card (NO Quick Role Switcher!) */}
-        <div className="p-3 shrink-0 border-t border-white/70">
-          <div className="rounded-[20px] bg-white/55 border border-white/85 p-3.5 space-y-3 shadow-[inset_0_1px_1px_rgba(255,255,255,0.95)]">
+        <div className="relative z-10 px-3 pt-3 pb-[112px] shrink-0 border-t border-white/70">
+          <div className="rounded-[20px] bg-white/90 border border-white p-3.5 space-y-3 shadow-[0_6px_20px_rgba(11,58,117,0.08),inset_0_1px_1px_rgba(255,255,255,0.95)]">
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-9 h-9 rounded-[14px] bg-gradient-to-br from-[#0065A4] to-[#00A63E] flex items-center justify-center text-xs font-bold text-white shrink-0 font-mono shadow-sm">
+              <div className="w-9 h-9 rounded-[14px] bg-gradient-to-br from-[#0B3A75] via-[#1F7BC4] to-[#14A3A0] flex items-center justify-center text-xs font-bold text-white shrink-0 font-mono shadow-sm">
                 {getInitials(currentUser.name)}
               </div>
               <div className="min-w-0 flex-1">
@@ -310,7 +384,7 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
                 <button
                   type="button"
                   onClick={resetDemoData}
-                  className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-[#0065A4] transition-colors whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-[#0B3A75] transition-colors whitespace-nowrap"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
                   <span>Reset Data</span>
@@ -345,7 +419,9 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
             aria-hidden="true"
           />
           <aside className="relative z-10 w-[288px] max-w-[85vw] h-full bg-white/95 backdrop-blur-2xl border-r border-slate-200/80 shadow-2xl flex flex-col overflow-hidden">
-            <div className="px-4 py-3.5 border-b border-slate-200/80 flex items-center justify-between gap-2 shrink-0 bg-white">
+            <SidebarGradientWave />
+
+            <div className="relative z-10 px-4 py-3.5 border-b border-slate-200/80 flex items-center justify-between gap-2 shrink-0 bg-white">
               <MayapadaLogo variant="sidebar" />
               <button
                 type="button"
@@ -357,7 +433,7 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
               </button>
             </div>
 
-            <nav aria-label="Menu Utama Mobile" className="flex-1 px-3 py-4 space-y-1.5 overflow-y-auto">
+            <nav aria-label="Menu Utama Mobile" className="relative z-10 shrink min-h-0 px-3 py-4 space-y-1.5 overflow-y-auto">
               <p className="px-3.5 pb-1 text-[11px] font-semibold tracking-wide text-slate-500">
                 Portal Quality &amp; Risk
               </p>
@@ -376,14 +452,14 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
                     aria-current={isActive ? 'page' : undefined}
                     className={`relative w-full flex items-center justify-between gap-2.5 rounded-full px-4 py-2.5 text-[13.5px] transition-all whitespace-nowrap ${
                       isActive
-                        ? 'bg-gradient-to-r from-[#0065A4] to-[#0284C7] text-white font-semibold shadow-sm'
-                        : 'text-slate-700 font-medium hover:bg-slate-100 hover:text-[#0065A4]'
+                        ? 'sikendi-nav-active text-white font-semibold'
+                        : 'text-slate-700 font-medium hover:bg-slate-100 hover:text-[#0B3A75]'
                     }`}
                   >
                     <span className="flex items-center gap-2.5 min-w-0">
                       <Icon
                         className={`w-4 h-4 shrink-0 ${
-                          isActive ? 'text-white' : 'text-[#0065A4]/80'
+                          isActive ? 'text-white' : 'text-[#145DA0]/85'
                         }`}
                       />
                       <span className="truncate">{meta.label}</span>
@@ -393,7 +469,7 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
                         className={`font-mono text-[11px] tabular-nums px-2 py-0.5 rounded-full font-semibold ${
                           isActive
                             ? 'bg-white/25 text-white'
-                            : 'bg-[#0065A4]/12 text-[#0065A4]'
+                            : 'bg-[#0B3A75]/10 text-[#0B3A75]'
                         }`}
                       >
                         {pendingWorkflowCount}
@@ -404,10 +480,10 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
               })}
             </nav>
 
-            <div className="p-3 shrink-0 border-t border-slate-200/80 bg-slate-50/80">
-              <div className="rounded-2xl bg-white border border-slate-200/80 p-3.5 space-y-3">
+            <div className="relative z-10 px-3 pt-3 pb-[112px] shrink-0 border-t border-slate-200/80">
+              <div className="rounded-2xl bg-white border border-slate-200/80 p-3.5 space-y-3 shadow-xs">
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="w-9 h-9 rounded-[14px] bg-gradient-to-br from-[#0065A4] to-[#00A63E] flex items-center justify-center text-xs font-bold text-white shrink-0 font-mono shadow-sm">
+                  <div className="w-9 h-9 rounded-[14px] bg-gradient-to-br from-[#0B3A75] via-[#1F7BC4] to-[#14A3A0] flex items-center justify-center text-xs font-bold text-white shrink-0 font-mono shadow-sm">
                     {getInitials(currentUser.name)}
                   </div>
                   <div className="min-w-0 flex-1">
@@ -440,7 +516,7 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
                         setMobileMenuOpen(false);
                         resetDemoData();
                       }}
-                      className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-[#0065A4] transition-colors whitespace-nowrap"
+                      className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-[#0B3A75] transition-colors whitespace-nowrap"
                     >
                       <RotateCcw className="w-3.5 h-3.5" />
                       <span>Reset Data</span>
@@ -658,7 +734,7 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
               aria-current={isActive ? 'page' : undefined}
               className={`flex-1 min-w-[54px] flex flex-col items-center justify-center gap-0.5 min-h-[44px] px-1 rounded-2xl text-[10px] font-medium transition-all ${
                 isActive
-                  ? 'text-[#0065A4] font-bold bg-[#0065A4]/10'
+                  ? 'text-[#0B3A75] font-bold bg-[#0B3A75]/10'
                   : 'text-slate-500 hover:text-slate-800'
               }`}
             >

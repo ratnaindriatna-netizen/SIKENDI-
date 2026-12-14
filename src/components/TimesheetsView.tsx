@@ -175,7 +175,7 @@ export const TimesheetsView: React.FC = () => {
   };
 
   return (
-    <div className="space-y-6 min-w-0 max-w-full">
+    <div data-sikendi-corporate="true" className="space-y-6 min-w-0 max-w-full">
       <PageHeroBanner
         eyebrow="Evaluasi Berkala &amp; Pengingat Otomatis"
         title="Timesheets — Monitoring Masa Berlaku &amp; Evaluasi"
@@ -540,7 +540,7 @@ export const TimesheetsView: React.FC = () => {
               </button>
               <button
                 type="submit"
-                className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#0065A4] to-[#00A63E] px-5 py-2 text-xs font-semibold text-white hover:opacity-95 shadow-sm"
+                className="sikendi-btn-primary inline-flex items-center gap-1.5 rounded-full px-5 py-2 text-xs font-semibold text-white transition-all"
               >
                 <Send className="w-3.5 h-3.5" />
                 <span>Kirim Reminder Sekarang</span>
@@ -685,7 +685,7 @@ export const TimesheetsView: React.FC = () => {
                 className={`rounded-full px-5 py-2 text-xs font-semibold text-white shadow-sm transition-all ${
                   evalDecision === 'obsolete'
                     ? 'bg-red-600 hover:bg-red-700'
-                    : 'bg-gradient-to-r from-[#0065A4] to-[#00A63E] hover:opacity-95'
+                    : 'sikendi-btn-primary'
                 }`}
               >
                 Terapkan Keputusan Evaluasi

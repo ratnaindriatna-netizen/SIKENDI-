@@ -1403,7 +1403,7 @@ export const ProjectView: React.FC = () => {
   };
 
   return (
-    <div className="space-y-6 min-w-0 max-w-full">
+    <div data-sikendi-corporate="true" className="space-y-6 min-w-0 max-w-full">
       <PageHeroBanner
         eyebrow="Project Kendali Dokumen, Akreditasi 15 Pokja &amp; Portal UMAN"
         title="Project"

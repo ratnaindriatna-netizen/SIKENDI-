@@ -1669,5 +1669,56 @@ test('Master Penomoran MHKN dataset, Excel Master (.xlsx) builder, and Admin & G
   assert.ok(appStoreSrc.includes('createMhknPenomoranDocuments'));
 });
 
+test('Anti-flicker Breakdown Jumlah Dokumen per Unit: memoized isolation, zero repeated bar animations, scroll preservation, and reduced motion', async () => {
+  const { areUnitBreakdownRowsEqual } = await import(
+    '../components/dashboard/UnitBreakdownChartCard'
+  );
+
+  const sampleA = [
+    { unit: 'IGD', Aktif: 10, Perhatian: 2, Proses: 3, total: 15 },
+    { unit: 'Farmasi', Aktif: 5, Perhatian: 0, Proses: 1, total: 6 },
+  ];
+  const sampleAClone = [
+    { unit: 'IGD', Aktif: 10, Perhatian: 2, Proses: 3, total: 15 },
+    { unit: 'Farmasi', Aktif: 5, Perhatian: 0, Proses: 1, total: 6 },
+  ];
+  const sampleChanged = [
+    { unit: 'IGD', Aktif: 11, Perhatian: 2, Proses: 3, total: 16 },
+    { unit: 'Farmasi', Aktif: 5, Perhatian: 0, Proses: 1, total: 6 },
+  ];
+
+  assert.equal(areUnitBreakdownRowsEqual(sampleA, sampleAClone), true);
+  assert.equal(areUnitBreakdownRowsEqual(sampleA, sampleChanged), false);
+  assert.equal(areUnitBreakdownRowsEqual(sampleA, sampleA.slice(0, 1)), false);
+
+  const cardSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/dashboard/UnitBreakdownChartCard.tsx'),
+    'utf8'
+  );
+  const dashSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/DashboardView.tsx'),
+    'utf8'
+  );
+
+  assert.ok(cardSrc.includes('React.memo('), 'Card must be memoized with React.memo');
+  assert.equal(
+    (cardSrc.match(/isAnimationActive=\{false\}/g) || []).length >= 4,
+    true,
+    'All 3 Bar series and Tooltip must disable Recharts animations (isAnimationActive={false})'
+  );
+  assert.equal(
+    cardSrc.includes('animationDuration={650}'),
+    false,
+    'Must not retain 650ms bar grow animations'
+  );
+  assert.ok(cardSrc.includes('useReducedMotion'), 'Must honor prefers-reduced-motion');
+  assert.ok(cardSrc.includes('motion-reduce:transition-none'), 'Must honor CSS prefers-reduced-motion');
+  assert.ok(cardSrc.includes('scrollContainerRef'), 'Must preserve unit list scroll position');
+  assert.ok(cardSrc.includes('h-[460px]'), 'Must keep stable fixed height for chart viewport');
+  assert.ok(dashSrc.includes('UnitBreakdownChartCard'), 'DashboardView must render memoized UnitBreakdownChartCard');
+  assert.ok(dashSrc.includes('areUnitBreakdownRowsEqual'), 'DashboardView must keep stable array ref when data is unchanged');
+});
+
+
 
 

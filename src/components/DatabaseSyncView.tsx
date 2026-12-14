@@ -407,7 +407,7 @@ export const DatabaseSyncView: React.FC = () => {
   };
 
   return (
-    <div className="space-y-6">
+    <div data-sikendi-corporate="true" className="space-y-6">
       <PageHeroBanner
         eyebrow="SIKENDI – Sistem Kendali Dokumen · Integrasi Google Apps Script & Google Sheets"
         icon={<Database className="w-3.5 h-3.5 text-emerald-200" />}

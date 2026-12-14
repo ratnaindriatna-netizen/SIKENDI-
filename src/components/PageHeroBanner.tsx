@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useId } from 'react';
 import { motion } from 'motion/react';
 
 export interface HeroGlassPill {
@@ -25,37 +25,61 @@ export const PageHeroBanner: React.FC<PageHeroBannerProps> = ({
   pills = [],
   actions,
 }) => {
+  const uid = useId().replace(/:/g, '');
+  const ribbonAId = `heroRibbonA-${uid}`;
+  const ribbonBId = `heroRibbonB-${uid}`;
+
   return (
     <motion.section
       initial={{ opacity: 0, y: 12 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
-      className="relative overflow-hidden rounded-[22px] sm:rounded-[26px] bg-gradient-to-r from-[#0065A4]/92 via-[#0077B6]/88 to-[#00A63E]/86 backdrop-blur-2xl border border-white/45 p-4 sm:p-6 text-white shadow-[0_14px_40px_rgba(0,101,164,0.22),inset_0_1px_1px_rgba(255,255,255,0.45)]"
+      className="sikendi-banner-surface relative overflow-hidden rounded-[22px] sm:rounded-[26px] border border-white/35 p-4 sm:p-6 text-white"
     >
-      {/* Subtle translucent grid pattern */}
-      <div
+      {/* Subtle organic curved cyan-teal ribbons on right side matching SIKENDI reference */}
+      <svg
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 hero-grid-pattern opacity-65"
-      />
+        viewBox="0 0 1200 220"
+        preserveAspectRatio="none"
+        className="pointer-events-none select-none absolute inset-0 z-0 h-full w-full"
+        fill="none"
+      >
+        <defs>
+          <linearGradient id={ribbonAId} x1="45%" y1="100%" x2="100%" y2="0%">
+            <stop offset="0%" stopColor="#1F7BC4" stopOpacity="0.06" />
+            <stop offset="48%" stopColor="#0EA5C6" stopOpacity="0.28" />
+            <stop offset="100%" stopColor="#18B8B0" stopOpacity="0.44" />
+          </linearGradient>
+          <linearGradient id={ribbonBId} x1="55%" y1="100%" x2="100%" y2="15%">
+            <stop offset="0%" stopColor="#0EA5C6" stopOpacity="0.04" />
+            <stop offset="52%" stopColor="#14A3A0" stopOpacity="0.24" />
+            <stop offset="100%" stopColor="#5EEAD4" stopOpacity="0.34" />
+          </linearGradient>
+        </defs>
+        <path
+          d="M540 220 C670 195, 795 102, 955 56 C1050 28, 1135 20, 1200 22 L1200 220 Z"
+          fill={`url(#${ribbonAId})`}
+        />
+        <path
+          d="M680 220 C800 184, 920 126, 1065 92 C1120 79, 1165 76, 1200 78 L1200 220 Z"
+          fill={`url(#${ribbonBId})`}
+        />
+      </svg>
 
       {/* Specular top glass highlight */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-white/75 to-transparent"
+        className="pointer-events-none absolute inset-x-0 top-0 z-0 h-px bg-gradient-to-r from-transparent via-white/70 to-transparent"
       />
 
-      {/* Luminous Mayapada Light Ornaments */}
+      {/* Luminous Deep Blue -> Teal Light Ornaments */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute -top-24 -right-12 h-64 w-64 rounded-full bg-white/25 blur-3xl"
+        className="pointer-events-none absolute -top-24 -right-12 z-0 h-64 w-64 rounded-full bg-teal-300/20 blur-3xl"
       />
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute -bottom-24 left-1/4 h-56 w-56 rounded-full bg-sky-300/25 blur-3xl"
-      />
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute -bottom-16 right-1/4 h-44 w-44 rounded-full bg-emerald-300/25 blur-3xl"
+        className="pointer-events-none absolute -bottom-24 left-1/4 z-0 h-56 w-56 rounded-full bg-sky-400/18 blur-3xl"
       />
 
       <div className="relative z-10 flex flex-col xl:flex-row xl:items-center justify-between gap-4 sm:gap-5">

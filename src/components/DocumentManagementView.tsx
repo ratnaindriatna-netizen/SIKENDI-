@@ -85,7 +85,7 @@ export const DocumentManagementView: React.FC = () => {
   ];
 
   return (
-    <div className="space-y-5 min-w-0 max-w-full">
+    <div data-sikendi-corporate="true" className="space-y-5 min-w-0 max-w-full">
       <PageHeroBanner
         eyebrow="Sistem Pengendalian Dokumen · Mayapada Hospital Kuningan (MHKN)"
         icon={<FileStack className="w-3.5 h-3.5 text-sky-100" />}

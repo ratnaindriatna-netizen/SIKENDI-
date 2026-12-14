@@ -360,7 +360,7 @@ export const AccountsView: React.FC = () => {
   const activeUnitCount = masterUnits.filter((u) => u.active).length;
 
   return (
-    <div className="space-y-6">
+    <div data-sikendi-corporate="true" className="space-y-6">
       <PageHeroBanner
         eyebrow="Manajemen Akses, RBAC 5 Peran & Master Unit"
         title="Daftar Akun Karyawan & Master Data Unit"

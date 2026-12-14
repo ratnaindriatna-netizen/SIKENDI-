@@ -330,3 +330,186 @@
     scroll-behavior: auto !important;
   }
 }
+
+/* ============================================================================
+   SIKENDI Deep Blue Corporate & Teal Design Tokens
+   Applied to the 6 target pages (Document Management, Project, Daftar Akun,
+   Timesheets, Document Audit Log, Sinkronisasi Database) and shared sidebar.
+   ============================================================================ */
+:root {
+  --sikendi-navy: #0b3a75;
+  --sikendi-navy-deep: #072956;
+  --sikendi-blue: #145da0;
+  --sikendi-blue-bright: #1f7bc4;
+  --sikendi-cyan: #0ea5c6;
+  --sikendi-teal: #14a3a0;
+  --sikendi-teal-bright: #18b8b0;
+  --sikendi-blue-soft: #ebf5fc;
+  --sikendi-blue-border: rgba(11, 58, 117, 0.24);
+
+  --sikendi-banner-gradient: linear-gradient(
+    102deg,
+    #0b3a75 0%,
+    #0e4e94 34%,
+    #1f7bc4 68%,
+    #14a3a0 100%
+  );
+  --sikendi-primary-gradient: linear-gradient(
+    100deg,
+    #0b3a75 0%,
+    #1764b2 58%,
+    #14a3a0 100%
+  );
+  --sikendi-primary-gradient-hover: linear-gradient(
+    100deg,
+    #072956 0%,
+    #12549a 58%,
+    #0f8c89 100%
+  );
+  --sikendi-nav-active-gradient: linear-gradient(
+    100deg,
+    #0b3a75 0%,
+    #1a6cb8 68%,
+    #14a3a0 100%
+  );
+}
+
+/* Shared Hero Banner Surface across all 6 SIKENDI modules */
+.sikendi-banner-surface {
+  background-color: var(--sikendi-navy);
+  background-image:
+    radial-gradient(
+      115% 155% at 100% 108%,
+      rgba(20, 163, 160, 0.92) 0%,
+      rgba(14, 165, 198, 0.44) 40%,
+      transparent 70%
+    ),
+    radial-gradient(
+      72% 120% at 82% 14%,
+      rgba(31, 123, 196, 0.56) 0%,
+      transparent 64%
+    ),
+    var(--sikendi-banner-gradient);
+  box-shadow:
+    0 14px 36px rgba(11, 58, 117, 0.24),
+    inset 0 1px 1px rgba(255, 255, 255, 0.34);
+}
+
+/* Shared Primary Corporate Blue -> Teal Button / Active Pill */
+.sikendi-btn-primary {
+  background-color: var(--sikendi-navy);
+  background-image: var(--sikendi-primary-gradient);
+  box-shadow: 0 6px 18px rgba(11, 58, 117, 0.24);
+}
+
+.sikendi-btn-primary:hover {
+  background-image: var(--sikendi-primary-gradient-hover);
+}
+
+/* Shared Sidebar Active Navigation Pill */
+.sikendi-nav-active {
+  background-color: var(--sikendi-navy);
+  background-image: var(--sikendi-nav-active-gradient);
+  box-shadow: 0 6px 20px rgba(11, 58, 117, 0.3);
+}
+
+/* Shared Soft Blue-Teal Corporate Badge */
+.sikendi-badge-blue {
+  background-color: rgba(11, 58, 117, 0.1);
+  color: var(--sikendi-navy);
+  border-color: rgba(31, 123, 196, 0.28);
+}
+
+/* Scoped Blue-Only Harmonization for the 6 Target Pages
+   Leaves green (#00A63E / emerald), amber/yellow, red/rose, white cards,
+   and neutral table text completely untouched. */
+[data-sikendi-corporate="true"] .bg-\[\#0065A4\] {
+  background-color: var(--sikendi-navy);
+  background-image: var(--sikendi-primary-gradient);
+}
+
+[data-sikendi-corporate="true"] .hover\:bg-\[\#004E82\]:hover,
+[data-sikendi-corporate="true"] .hover\:bg-\[\#0065A4\]:hover {
+  background-color: var(--sikendi-navy-deep);
+  background-image: var(--sikendi-primary-gradient-hover);
+}
+
+[data-sikendi-corporate="true"] .bg-\[\#0065A4\]\/10,
+[data-sikendi-corporate="true"] .bg-\[\#0065A4\]\/12 {
+  background-color: rgba(11, 58, 117, 0.1);
+}
+
+[data-sikendi-corporate="true"] .bg-\[\#0065A4\]\/\[0\.05\],
+[data-sikendi-corporate="true"] .bg-\[\#0065A4\]\/\[0\.04\] {
+  background-color: rgba(11, 58, 117, 0.05);
+}
+
+[data-sikendi-corporate="true"] .hover\:bg-\[\#0065A4\]\/\[0\.03\]:hover,
+[data-sikendi-corporate="true"] .hover\:bg-\[\#0065A4\]\/10:hover,
+[data-sikendi-corporate="true"] .hover\:bg-\[\#0065A4\]\/15:hover {
+  background-color: rgba(11, 58, 117, 0.08);
+}
+
+[data-sikendi-corporate="true"] .from-\[\#0065A4\].to-\[\#00A63E\],
+[data-sikendi-corporate="true"] .from-\[\#0065A4\].to-\[\#0284C7\],
+[data-sikendi-corporate="true"] .from-\[\#0065A4\].to-\[\#0EA5E9\] {
+  --tw-gradient-from: #0b3a75;
+  --tw-gradient-via: #1f7bc4;
+  --tw-gradient-to: #14a3a0;
+  background-image: var(--sikendi-primary-gradient);
+}
+
+[data-sikendi-corporate="true"] .hover\:from-\[\#0065A4\].hover\:to-\[\#00A63E\]:hover {
+  background-image: var(--sikendi-primary-gradient);
+}
+
+[data-sikendi-corporate="true"] .text-\[\#0065A4\] {
+  color: var(--sikendi-navy);
+}
+
+[data-sikendi-corporate="true"] .text-\[\#004E82\] {
+  color: var(--sikendi-navy);
+}
+
+[data-sikendi-corporate="true"] .hover\:text-\[\#0065A4\]:hover,
+[data-sikendi-corporate="true"] .hover\:text-\[\#004E82\]:hover,
+[data-sikendi-corporate="true"] .group:hover .group-hover\:text-\[\#0065A4\] {
+  color: var(--sikendi-blue-bright);
+}
+
+[data-sikendi-corporate="true"] .hover\:text-white:hover {
+  color: #ffffff;
+}
+
+[data-sikendi-corporate="true"] .border-\[\#0065A4\],
+[data-sikendi-corporate="true"] .border-\[\#004E82\] {
+  border-color: var(--sikendi-navy);
+}
+
+[data-sikendi-corporate="true"] .border-\[\#0065A4\]\/20,
+[data-sikendi-corporate="true"] .border-\[\#0065A4\]\/25,
+[data-sikendi-corporate="true"] .border-\[\#0065A4\]\/30,
+[data-sikendi-corporate="true"] .border-\[\#0065A4\]\/35 {
+  border-color: rgba(20, 93, 160, 0.28);
+}
+
+[data-sikendi-corporate="true"] .hover\:border-\[\#0065A4\]:hover,
+[data-sikendi-corporate="true"] .hover\:border-\[\#0065A4\]\/35:hover,
+[data-sikendi-corporate="true"] .hover\:border-\[\#0065A4\]\/40:hover,
+[data-sikendi-corporate="true"] .focus\:border-\[\#0065A4\]:focus {
+  border-color: var(--sikendi-blue-bright);
+}
+
+[data-sikendi-corporate="true"] .hover\:border-transparent:hover {
+  border-color: transparent;
+}
+
+[data-sikendi-corporate="true"] .focus\:ring-\[\#0065A4\]\/15:focus,
+[data-sikendi-corporate="true"] .focus\:ring-\[\#0065A4\]\/20:focus {
+  --tw-ring-color: rgba(31, 123, 196, 0.22);
+}
+
+[data-sikendi-corporate="true"] .accent-\[\#0065A4\] {
+  accent-color: var(--sikendi-navy);
+}
+
