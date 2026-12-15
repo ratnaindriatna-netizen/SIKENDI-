@@ -2135,6 +2135,286 @@ test('Bagian 3: Sinkronisasi tunggal Nomor Dokumen ke tabel riwayat perubahan, p
   }
 });
 
+test('8-Poin Revisi SIKENDI: Poin 1 & 2 (Dashboard judul kategori lebih besar di tengah + Files Per Unit 5 bagian tanpa tulisan Unit)', async () => {
+  const { buildFilesDivisionSections, stripUnitWordPrefix } = await import('../data/masterData');
+
+  // Poin 1: Dashboard category cards centered & enlarged
+  const dashSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/DashboardView.tsx'), 'utf8');
+  assert.ok(
+    dashSrc.includes('text-center text-lg sm:text-[19px] font-bold'),
+    'Dashboard category cards must use larger bold centered titles'
+  );
+
+  // Poin 2: Strip "Unit" prefix cleanly
+  assert.equal(stripUnitWordPrefix('Unit IGD'), 'IGD');
+  assert.equal(stripUnitWordPrefix('Unit Farmasi'), 'Farmasi');
+  assert.equal(stripUnitWordPrefix('Rekam Medis'), 'Rekam Medis');
+
+  // Poin 2: 5 divisions matching MHKN structure & zero dropped documents
+  const sampleDocs: HospitalDocument[] = [
+    makeDraftKebijakanDoc({ id: 'd-med', unit: 'MCU', category: 'SPO' }),
+    makeDraftKebijakanDoc({ id: 'd-anc', unit: 'Farmasi', category: 'Pedoman' }),
+    makeDraftKebijakanDoc({ id: 'd-nurs', unit: 'IGD', category: 'Panduan' }),
+    makeDraftKebijakanDoc({ id: 'd-kom', unit: 'PPI', category: 'SK' }),
+    makeDraftKebijakanDoc({ id: 'd-mgmt', unit: 'Legal', category: 'Kebijakan' }),
+    makeDraftKebijakanDoc({ id: 'd-leg', unit: 'FMSGA', category: 'Program Kerja', docNumber: '' }),
+  ];
+
+  const sections = buildFilesDivisionSections(sampleDocs.map((d) => d.unit));
+  assert.deepEqual(
+    sections.map((s) => s.title),
+    ['Medical', 'Ancillary', 'Nursing', 'Komite', 'Management']
+  );
+
+  // Verify no display label starts with "Unit "
+  for (const sec of sections) {
+    for (const slot of sec.slots) {
+      assert.equal(
+        /^unit\s+/i.test(slot.displayName),
+        false,
+        `Display label "${slot.displayName}" must not contain prefix "Unit"`
+      );
+    }
+  }
+
+  // Verify every sample doc's unit is matched by a slot in one of the 5 divisions
+  const allMatchedUnitsLower = new Set(
+    sections.flatMap((s) => s.slots.flatMap((slot) => slot.matchUnits.map((u) => u.toLowerCase())))
+  );
+  for (const d of sampleDocs) {
+    assert.ok(
+      allMatchedUnitsLower.has(d.unit.toLowerCase()),
+      `Document ${d.id} (${d.unit}) must not be dropped from Files Per Unit`
+    );
+  }
+});
+
+test('8-Poin Revisi SIKENDI: Poin 3 & 4 (View-only tanpa download untuk unit lain + Expired/Review hanya untuk unit terkait)', async () => {
+  const {
+    VIEW_ONLY_OTHER_UNIT_LABEL,
+    canDownloadDocument,
+    canViewComplianceAlertForDocument,
+    buildRoleLeftNotifications,
+    buildPortalNotifications,
+  } = await import('./documentLogic');
+
+  const kanitIgd: UserAccount = { ...makeActor('kanit'), id: 'u-k-igd', unit: 'IGD', managedUnits: undefined };
+  const kadepMed: UserAccount = { ...makeActor('kadep'), id: 'u-kd-med', unit: 'IGD', managedUnits: ['IGD', 'ICU'] };
+  const kadivNurs: UserAccount = { ...makeActor('kadiv'), id: 'u-kv-nurs', unit: 'Keperawatan', managedUnits: ['IGD', 'CSSD'] };
+  const adminQr = makeActor('admin_qr');
+  const direktur = makeActor('direktur');
+
+  const docIgd = makeDraftKebijakanDoc({
+    id: 'd-igd',
+    unit: 'IGD',
+    stage: 'evaluation',
+    expiryDate: '2026-01-01', // expired
+    lastReviewedAt: '2024-01-01',
+  });
+  const docFarmasi = makeDraftKebijakanDoc({
+    id: 'd-farmasi',
+    unit: 'Farmasi',
+    stage: 'evaluation',
+    expiryDate: '2026-01-01', // expired
+    lastReviewedAt: '2024-01-01',
+  });
+
+  // Poin 3: Download permissions
+  assert.equal(canDownloadDocument(kanitIgd, docIgd), true, 'Kanit can download own unit doc');
+  assert.equal(canDownloadDocument(kanitIgd, docFarmasi), false, 'Kanit cannot download other unit doc');
+  assert.equal(canDownloadDocument(kadepMed, docIgd), true, 'Kadep can download supervised unit doc');
+  assert.equal(canDownloadDocument(kadepMed, docFarmasi), false, 'Kadep cannot download out-of-scope unit doc');
+  assert.equal(canDownloadDocument(kadivNurs, docIgd), true, 'Kadiv can download supervised unit doc');
+  assert.equal(canDownloadDocument(kadivNurs, docFarmasi), false, 'Kadiv cannot download out-of-scope unit doc');
+  assert.equal(canDownloadDocument(adminQr, docFarmasi), true, 'Admin QR can download any unit doc');
+  assert.equal(canDownloadDocument(direktur, docFarmasi), true, 'Direktur can download any unit doc');
+  assert.equal(VIEW_ONLY_OTHER_UNIT_LABEL, 'Hanya lihat · dokumen unit lain');
+
+  // Poin 4: Expired & Perlu Review alerts strictly scoped to related units
+  assert.equal(canViewComplianceAlertForDocument(kanitIgd, docIgd), true);
+  assert.equal(canViewComplianceAlertForDocument(kanitIgd, docFarmasi), false);
+  assert.equal(canViewComplianceAlertForDocument(kadepMed, docFarmasi), false);
+  assert.equal(canViewComplianceAlertForDocument(adminQr, docFarmasi), true);
+  assert.equal(canViewComplianceAlertForDocument(direktur, docFarmasi), true);
+
+  const refDate = new Date('2026-06-15T05:00:00.000Z');
+  const kanitLeftAlerts = buildRoleLeftNotifications([docIgd, docFarmasi], kanitIgd, refDate);
+  assert.equal(kanitLeftAlerts.some((n) => n.docId === 'd-igd'), true, 'Kanit IGD sees own expired doc');
+  assert.equal(kanitLeftAlerts.some((n) => n.docId === 'd-farmasi'), false, 'Kanit IGD must NOT see Farmasi expired doc');
+
+  const kanitDrawerAlerts = buildPortalNotifications([docIgd, docFarmasi], refDate, [], kanitIgd);
+  assert.equal(kanitDrawerAlerts.some((n) => n.docId === 'd-igd'), true);
+  assert.equal(kanitDrawerAlerts.some((n) => n.docId === 'd-farmasi'), false);
+
+  const adminDrawerAlerts = buildPortalNotifications([docIgd, docFarmasi], refDate, [], adminQr);
+  assert.equal(adminDrawerAlerts.some((n) => n.docId === 'd-igd'), true);
+  assert.equal(adminDrawerAlerts.some((n) => n.docId === 'd-farmasi'), true);
+
+  // Verify UI viewers guard downloads & show view-only label
+  for (const relPath of [
+    'src/components/documents/DocumentDetailModal.tsx',
+    'src/components/documents/PdfPreviewModal.tsx',
+    'src/components/documents/EmbeddedPdfViewer.tsx',
+    'src/components/documents/ApprovalQueueTab.tsx',
+  ]) {
+    const src = fs.readFileSync(path.resolve(process.cwd(), relPath), 'utf8');
+    assert.ok(src.includes('canDownloadDocument'), `${relPath} must enforce canDownloadDocument`);
+    assert.ok(src.includes('VIEW_ONLY_OTHER_UNIT_LABEL'), `${relPath} must show VIEW_ONLY_OTHER_UNIT_LABEL`);
+  }
+});
+
+test('8-Poin Revisi SIKENDI: Poin 5 & 6 (Hapus barcode TTD + Notifikasi berurutan tidak macet)', async () => {
+  const { buildRoleLeftNotifications } = await import('./documentLogic');
+
+  // Poin 5: Signature/document QR barcode card removed from DocumentDetailModal UI
+  const detailModalSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/documents/DocumentDetailModal.tsx'),
+    'utf8'
+  );
+  assert.equal(
+    detailModalSrc.includes('ControlledDocumentQrCard'),
+    false,
+    'DocumentDetailModal must not render ControlledDocumentQrCard signature barcode'
+  );
+
+  // Poin 6: Multiple consecutive incoming workflow events each get unique IDs & never collide
+  const adminQr = makeActor('admin_qr');
+  const refDate = new Date('2026-06-15T05:00:00.000Z');
+  const doc1 = makeDraftKebijakanDoc({ id: 'd-seq-1', title: 'SPO Masuk 1', stage: 'qr_review' });
+  const doc2 = makeDraftKebijakanDoc({ id: 'd-seq-2', title: 'SPO Masuk 2', stage: 'qr_review' });
+  const workflowEvents = [
+    {
+      id: 'wfevt_1001_1',
+      eventType: 'entered_qr_review' as const,
+      docId: 'd-seq-1',
+      docNumber: 'Menunggu Penomoran QR',
+      docTitle: 'SPO Masuk 1',
+      unit: 'IGD' as const,
+      actorName: 'Kanit IGD',
+      badgeLabel: 'Dokumen Masuk',
+      title: 'Dokumen baru masuk: SPO Masuk 1',
+      description: 'Menunggu review QR',
+      severity: 'info' as const,
+      targetAction: 'approval_queue' as const,
+      createdAt: '2026-06-15T04:58:00.000Z',
+      recipientRoles: ['admin_qr' as const],
+    },
+    {
+      id: 'wfevt_1002_2',
+      eventType: 'entered_qr_review' as const,
+      docId: 'd-seq-2',
+      docNumber: 'Menunggu Penomoran QR',
+      docTitle: 'SPO Masuk 2',
+      unit: 'IGD' as const,
+      actorName: 'Kanit IGD',
+      badgeLabel: 'Dokumen Masuk',
+      title: 'Dokumen baru masuk: SPO Masuk 2',
+      description: 'Menunggu review QR',
+      severity: 'info' as const,
+      targetAction: 'approval_queue' as const,
+      createdAt: '2026-06-15T04:59:00.000Z',
+      recipientRoles: ['admin_qr' as const],
+    },
+  ];
+
+  const items = buildRoleLeftNotifications([doc1, doc2], adminQr, refDate, workflowEvents, []);
+  const ids = new Set(items.map((i) => i.id));
+  assert.equal(ids.size, items.length, 'Every notification item must have a unique ID');
+  assert.ok(items.some((i) => i.docId === 'd-seq-1'));
+  assert.ok(items.some((i) => i.docId === 'd-seq-2'));
+
+  // Verify LeftNotificationPanel merges consecutive toasts and persists dismissed IDs
+  const leftPanelSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/LeftNotificationPanel.tsx'),
+    'utf8'
+  );
+  assert.ok(leftPanelSrc.includes('dokumen baru masuk'), 'LeftNotificationPanel must merge consecutive incoming toasts');
+  assert.ok(leftPanelSrc.includes('sikendi_left_notif_dismissed_v1_'), 'LeftNotificationPanel must persist dismissed notification IDs per user');
+});
+
+test('8-Poin Revisi SIKENDI: Poin 7 & 8 (Pengajuan Penomoran QR untuk Pedoman/Panduan/SK + Tanpa Nomor Dokumen untuk Program Kerja/Laporan Evaluasi)', async () => {
+  const {
+    categoryRequiresPreNumbering,
+    categoryRequiresDocNumber,
+    formatDisplayDocNumber,
+    resolveCanonicalDocNumber,
+    canViewNumberingRequest,
+    buildRoleLeftNotifications,
+  } = await import('./documentLogic');
+
+  // Poin 7: Pedoman, Panduan, SK require pre-numbering; others do not
+  assert.equal(categoryRequiresPreNumbering('Pedoman'), true);
+  assert.equal(categoryRequiresPreNumbering('Panduan'), true);
+  assert.equal(categoryRequiresPreNumbering('SK'), true);
+  assert.equal(categoryRequiresPreNumbering('SPO'), false);
+  assert.equal(categoryRequiresPreNumbering('Kebijakan'), false);
+  assert.equal(categoryRequiresPreNumbering('Program Kerja'), false);
+  assert.equal(categoryRequiresPreNumbering('Laporan Evaluasi'), false);
+
+  const kanitIgd: UserAccount = { ...makeActor('kanit'), id: 'u-k-igd', unit: 'IGD', managedUnits: undefined };
+  const kanitLab: UserAccount = { ...makeActor('kanit'), id: 'u-k-lab', unit: 'Laboratorium', managedUnits: undefined };
+  const adminQr = makeActor('admin_qr');
+
+  const pendingReq = {
+    id: 'numreq-1',
+    category: 'Pedoman' as const,
+    title: 'Pedoman Pelayanan IGD 2026',
+    unit: 'IGD' as const,
+    notes: 'Untuk akreditasi',
+    status: 'menunggu' as const,
+    requestedByUserId: 'u-k-igd',
+    requestedByName: 'Kanit IGD',
+    requestedByRole: 'kanit' as const,
+    requestedAt: '2026-06-15T04:00:00.000Z',
+  };
+
+  assert.equal(canViewNumberingRequest(kanitIgd, pendingReq), true);
+  assert.equal(canViewNumberingRequest(kanitLab, pendingReq), false);
+  assert.equal(canViewNumberingRequest(adminQr, pendingReq), true);
+
+  // Admin QR gets a live notification for pending numbering request
+  const adminNotifs = buildRoleLeftNotifications([], adminQr, new Date('2026-06-15T05:00:00.000Z'), [], [pendingReq]);
+  assert.ok(
+    adminNotifs.some((n) => n.numberingRequestId === 'numreq-1' && n.targetSubTab === 'input'),
+    'Admin QR must receive notification for pending numbering request pointing to Input Dokumen'
+  );
+
+  // Verify Input tab & AppStore enforce pre-numbering UI labels & gate
+  const inputTabSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/documents/DocumentInputTab.tsx'),
+    'utf8'
+  );
+  assert.ok(inputTabSrc.includes('Pengajuan Penomoran'), 'DocumentInputTab must include Pengajuan Penomoran panel');
+  assert.ok(inputTabSrc.includes('Ajukan Penomoran'), 'DocumentInputTab must include Ajukan Penomoran button');
+  assert.ok(inputTabSrc.includes('Menunggu penomoran dari QR'), 'DocumentInputTab must gate non-Admin QR with Menunggu penomoran dari QR');
+  assert.ok(inputTabSrc.includes('Lanjut Input Dokumen'), 'DocumentInputTab must provide Lanjut Input Dokumen once issued');
+
+  // Poin 8: Program Kerja & Laporan Evaluasi have NO document number anywhere
+  assert.equal(categoryRequiresDocNumber('Program Kerja'), false);
+  assert.equal(categoryRequiresDocNumber('Laporan Evaluasi'), false);
+  assert.equal(categoryRequiresDocNumber('SPO'), true);
+  assert.equal(categoryRequiresDocNumber('Pedoman'), true);
+
+  const progKerjaDoc = makeDraftKebijakanDoc({
+    id: 'd-prog-1',
+    category: 'Program Kerja',
+    docNumber: 'Menunggu Penomoran QR',
+    kebijakanData: undefined,
+  });
+  const lapEvalDoc = makeDraftKebijakanDoc({
+    id: 'd-lap-1',
+    category: 'Laporan Evaluasi',
+    docNumber: '',
+    kebijakanData: undefined,
+  });
+
+  assert.equal(formatDisplayDocNumber(progKerjaDoc), '', 'Program Kerja must display empty docNumber (never Menunggu Penomoran QR)');
+  assert.equal(formatDisplayDocNumber(lapEvalDoc), '', 'Laporan Evaluasi must display empty docNumber');
+  assert.equal(resolveCanonicalDocNumber(progKerjaDoc), '', 'resolveCanonicalDocNumber must return empty string for Program Kerja');
+  assert.equal(resolveCanonicalDocNumber(lapEvalDoc), '', 'resolveCanonicalDocNumber must return empty string for Laporan Evaluasi');
+});
+
+
 
 
 

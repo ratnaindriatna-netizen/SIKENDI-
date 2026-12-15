@@ -68,6 +68,31 @@ interface IncomingToastPayload {
 
 const AUTO_DISMISS_MS = 10_000;
 const HIGHLIGHT_DURATION_MS = 3_600;
+const DISMISSED_STORAGE_PREFIX = 'sikendi_left_notif_dismissed_v1_';
+
+function loadDismissedLeftIds(userId: string): string[] {
+  if (typeof window === 'undefined' || !userId) return [];
+  try {
+    const raw = window.localStorage.getItem(`${DISMISSED_STORAGE_PREFIX}${userId}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveDismissedLeftIds(userId: string, ids: string[]): void {
+  if (typeof window === 'undefined' || !userId) return;
+  try {
+    window.localStorage.setItem(
+      `${DISMISSED_STORAGE_PREFIX}${userId}`,
+      JSON.stringify(ids.slice(-300))
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
 
 function getToneVisuals(
   tone: RoleNotifTone,
@@ -210,6 +235,8 @@ export const LeftNotificationPanel: React.FC<LeftNotificationPanelProps> = ({
   const {
     currentUser,
     visibleDocuments,
+    workflowNotifications,
+    numberingRequests,
     syncConfig,
     openDocumentById,
     jumpToDocuments,
@@ -310,8 +337,14 @@ export const LeftNotificationPanel: React.FC<LeftNotificationPanelProps> = ({
 
   const allRoleNotifications = useMemo(() => {
     const refDate = new Date(`${wibDateKey}T05:00:00.000Z`);
-    return buildRoleLeftNotifications(visibleDocuments, currentUser, refDate);
-  }, [visibleDocuments, currentUser, wibDateKey]);
+    return buildRoleLeftNotifications(
+      visibleDocuments,
+      currentUser,
+      refDate,
+      workflowNotifications,
+      numberingRequests
+    );
+  }, [visibleDocuments, currentUser, wibDateKey, workflowNotifications, numberingRequests]);
 
   const activeNotifications = useMemo(() => {
     const dismissedSet = new Set(dismissedIds);
@@ -408,7 +441,7 @@ export const LeftNotificationPanel: React.FC<LeftNotificationPanelProps> = ({
     clearToastTimers();
     setPanelOpenState(false); // B1: Always start closed on login
     setSettingsOpen(false);
-    setDismissedIds([]);
+    setDismissedIds(loadDismissedLeftIds(currentUser.id));
     setKindFilter('all');
     setIncomingToast(null);
     setHighlightedIds([]);
@@ -521,11 +554,25 @@ export const LeftNotificationPanel: React.FC<LeftNotificationPanelProps> = ({
     }
 
     const receivedAtLabel = formatWibCompactClock(new Date());
-    setIncomingToast({
-      id: `inc-${Date.now()}`,
-      items: newlyArrived,
-      receivedAtLabel,
-      hasUrgentExpiry,
+    setIncomingToast((prev) => {
+      const mergedMap = new Map<string, RoleLeftNotificationItem>();
+      for (const item of newlyArrived) {
+        mergedMap.set(item.id, item);
+      }
+      if (prev) {
+        for (const existing of prev.items) {
+          if (!mergedMap.has(existing.id)) {
+            mergedMap.set(existing.id, existing);
+          }
+        }
+      }
+      const mergedItems = Array.from(mergedMap.values());
+      return {
+        id: `inc-${Date.now()}`,
+        items: mergedItems,
+        receivedAtLabel,
+        hasUrgentExpiry: hasUrgentExpiry || Boolean(prev?.hasUrgentExpiry),
+      };
     });
 
     if (incomingTimerRef.current) {
@@ -606,7 +653,14 @@ export const LeftNotificationPanel: React.FC<LeftNotificationPanelProps> = ({
   const handleDismissItem = (e: React.MouseEvent, id: string) => {
     e.stopPropagation();
     markItemSeen(id);
-    setDismissedIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
+    setDismissedIds((prev) => {
+      if (prev.includes(id)) return prev;
+      const next = [...prev, id];
+      if (currentUser?.id) {
+        saveDismissedLeftIds(currentUser.id, next);
+      }
+      return next;
+    });
   };
 
   // B1: Clicking "Lihat" on top-right card closes top-right card, opens bottom-left panel,
@@ -638,7 +692,9 @@ export const LeftNotificationPanel: React.FC<LeftNotificationPanelProps> = ({
 
   const handleNavigate = (item: RoleLeftNotificationItem) => {
     markItemSeen(item.id);
-    if (item.targetSubTab === 'files') {
+    if (item.targetSubTab === 'input') {
+      jumpToDocuments('input');
+    } else if (item.targetSubTab === 'files') {
       openDocumentById(item.docId);
     } else if (item.targetSubTab === 'revisions') {
       jumpToDocuments('revisions', undefined, item.docId);

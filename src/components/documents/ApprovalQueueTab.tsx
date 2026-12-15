@@ -22,6 +22,7 @@ import {
   FolderOpen,
   ImagePlus,
   Loader2,
+  Lock,
   MessageSquare,
   Pencil,
   Plus,
@@ -52,10 +53,13 @@ import {
   buildTitleSyncedFileName,
   canApproveKadep,
   canApproveKadiv,
+  canDownloadDocument,
   canEditDocumentContent,
   canFinalizeDocumentRelease,
   canReviewQr,
   canUploadSignedPackage,
+  categoryRequiresDocNumber,
+  formatDisplayDocNumber,
   getDocumentCategoryLabel,
   getDocumentWorkflowPolicy,
   getInitialSubmissionStage,
@@ -67,6 +71,7 @@ import {
   isOfficialRevisionDocNumber,
   MANUAL_SIGNATURE_STATUS_LABELS,
   resolveCanonicalDocNumber,
+  VIEW_ONLY_OTHER_UNIT_LABEL,
 } from '../../utils/documentLogic';
 import { processOfficialCcForDocument } from '../../utils/ccStampService';
 import { formatWibDateOnly, formatWibDateTime } from '../../utils/wibTime';
@@ -684,6 +689,14 @@ export const ApprovalQueueTab: React.FC = () => {
     fallbackName: string,
     defaultMime: string
   ) => {
+    if (!canDownloadDocument(currentUser, doc)) {
+      addToast({
+        type: 'warning',
+        title: VIEW_ONLY_OTHER_UNIT_LABEL,
+        description: 'Anda hanya dapat melihat pratinjau untuk dokumen di luar cakupan Anda.',
+      });
+      return;
+    }
     recordDocumentAccess(doc.id, 'download');
     const resolved = inlineValue || (await resolveDocBinary(doc.id, slot));
     if (resolved) {
@@ -924,6 +937,15 @@ export const ApprovalQueueTab: React.FC = () => {
   };
 
   const handleDownloadUc = async (docId: string) => {
+    const targetDoc = documents.find((d) => d.id === docId);
+    if (targetDoc && !canDownloadDocument(currentUser, targetDoc)) {
+      addToast({
+        type: 'warning',
+        title: VIEW_ONLY_OTHER_UNIT_LABEL,
+        description: 'Anda hanya dapat melihat pratinjau untuk dokumen di luar cakupan Anda.',
+      });
+      return;
+    }
     setUcDownloadingDocId(docId);
     try {
       await downloadUncontrolledCopyPdf(docId);
@@ -985,6 +1007,14 @@ export const ApprovalQueueTab: React.FC = () => {
   };
 
   const handleDownloadWord = async (doc: HospitalDocument) => {
+    if (!canDownloadDocument(currentUser, doc)) {
+      addToast({
+        type: 'warning',
+        title: VIEW_ONLY_OTHER_UNIT_LABEL,
+        description: 'Anda hanya dapat melihat pratinjau untuk dokumen di luar cakupan Anda.',
+      });
+      return;
+    }
     recordDocumentAccess(doc.id, 'download');
     const docPolicy = getDocumentWorkflowPolicy(doc.category);
     const fileName = buildTitleSyncedFileName(
@@ -1043,6 +1073,14 @@ export const ApprovalQueueTab: React.FC = () => {
   };
 
   const handleDownloadPdf = async (doc: HospitalDocument) => {
+    if (!canDownloadDocument(currentUser, doc)) {
+      addToast({
+        type: 'warning',
+        title: VIEW_ONLY_OTHER_UNIT_LABEL,
+        description: 'Anda hanya dapat melihat pratinjau untuk dokumen di luar cakupan Anda.',
+      });
+      return;
+    }
     const docPolicy = getDocumentWorkflowPolicy(doc.category);
     const fileName = buildTitleSyncedFileName(
       doc.title,
@@ -1539,6 +1577,7 @@ export const ApprovalQueueTab: React.FC = () => {
       doc.signedPdfFileName || doc.pdfFileName
         ? buildTitleSyncedFileName(doc.title, doc.signedPdfFileName || doc.pdfFileName, '.pdf')
         : '-';
+    const allowDownload = canDownloadDocument(currentUser, doc);
     return (
       <div className="flex flex-wrap items-center gap-2 pt-1">
         <button
@@ -1552,7 +1591,7 @@ export const ApprovalQueueTab: React.FC = () => {
           <FileSearch className="w-3.5 h-3.5" />
           <span>Pratinjau PDF</span>
         </button>
-        {!hideDownloads && (
+        {!hideDownloads && allowDownload && (
           <>
             <button
               type="button"
@@ -1572,7 +1611,7 @@ export const ApprovalQueueTab: React.FC = () => {
             </button>
           </>
         )}
-        {!hideDownloads && isAdminQr && docPolicy.requiresControlCopy && (
+        {!hideDownloads && allowDownload && isAdminQr && docPolicy.requiresControlCopy && (
           <button
             type="button"
             disabled={ucDownloadingDocId === doc.id}
@@ -1586,6 +1625,12 @@ export const ApprovalQueueTab: React.FC = () => {
             )}
             <span>Uncontrolled Copy</span>
           </button>
+        )}
+        {!hideDownloads && !allowDownload && (
+          <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-800">
+            <Lock className="w-3 h-3 shrink-0" />
+            <span>{VIEW_ONLY_OTHER_UNIT_LABEL}</span>
+          </span>
         )}
         <span className="text-[11px] font-mono text-slate-500">
           Word: {displayWordName} · PDF: {displayPdfName}
@@ -3093,9 +3138,13 @@ export const ApprovalQueueTab: React.FC = () => {
             </div>
             <div className="divide-y divide-slate-100">
               {queues.qrReview.map((doc) => {
+                      const needsDocNo = categoryRequiresDocNumber(doc.category);
+                      const displayDocNo = formatDisplayDocNumber(doc);
                       const isDraftNo =
-                        doc.docNumber.startsWith('DRAFT/') ||
-                        doc.docNumber.toLowerCase().includes('menunggu');
+                        needsDocNo &&
+                        (!doc.docNumber.trim() ||
+                          doc.docNumber.startsWith('DRAFT/') ||
+                          doc.docNumber.toLowerCase().includes('menunggu'));
                       const isEditingQrMeta = qrMetaDocId === doc.id && qrMetaDraft !== null;
                       const isRowOpen = expandedWorkflowDocId === doc.id;
                       return (
@@ -3133,11 +3182,12 @@ export const ApprovalQueueTab: React.FC = () => {
                               <div className="lg:col-span-4 min-w-0">
                                 <p className="font-bold text-slate-900 line-clamp-1">{doc.title}</p>
                                 <p className="text-[11px] text-slate-500 lg:hidden font-mono mt-0.5 truncate">
-                                  {doc.docNumber} · {getRegulationFolderLabel(doc.category)} · Unit {doc.unit}
+                                  {displayDocNo ? `${displayDocNo} · ` : ''}
+                                  {getRegulationFolderLabel(doc.category)} · Unit {doc.unit}
                                 </p>
                               </div>
                               <div className="hidden lg:block lg:col-span-2 font-mono font-semibold text-[#0065A4] truncate">
-                                {doc.docNumber}
+                                {displayDocNo || '—'}
                               </div>
                               <div className="hidden lg:block lg:col-span-1 text-slate-700 font-medium truncate">
                                 {getRegulationFolderLabel(doc.category)}
@@ -3166,14 +3216,18 @@ export const ApprovalQueueTab: React.FC = () => {
                               <div className="flex flex-wrap items-start justify-between gap-2">
                                 <div>
                                   <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-                                    <span className="font-mono font-bold text-slate-800">{doc.docNumber}</span>
-                                    {isDraftNo && (
-                                      <span className="rounded-full bg-amber-100 border border-amber-300 px-2 py-0.5 text-[10px] font-bold text-amber-900">
-                                        Menunggu Nomor Resmi QR
-                                      </span>
+                                    {displayDocNo && (
+                                      <>
+                                        <span className="font-mono font-bold text-slate-800">{displayDocNo}</span>
+                                        {isDraftNo && (
+                                          <span className="rounded-full bg-amber-100 border border-amber-300 px-2 py-0.5 text-[10px] font-bold text-amber-900">
+                                            Menunggu Nomor Resmi QR
+                                          </span>
+                                        )}
+                                        <span>·</span>
+                                      </>
                                     )}
-                                    <span>·</span>
-                                    <span>{doc.category}</span>
+                                    <span>{getDocumentCategoryLabel(doc.category)}</span>
                                     <span>·</span>
                                     <span>Unit {doc.unit}</span>
                                     <span>·</span>
@@ -3194,8 +3248,8 @@ export const ApprovalQueueTab: React.FC = () => {
                               {renderDualFileBar(doc, { hideDownloads: true })}
                               {renderReviewComments(doc)}
 
-                              {/* Inline Official Document Numbering Panel (Admin QR only — auto-syncs Preview, Word & PDF) */}
-                              {(() => {
+                              {/* Inline Official Document Numbering Panel (Admin QR only — omitted for Program Kerja & Laporan Evaluasi) */}
+                              {needsDocNo && (() => {
                                 const canonicalNum = resolveCanonicalDocNumber(doc);
                                 const hasOfficialNum = isOfficialRevisionDocNumber(canonicalNum);
                                 const inlineNumVal =

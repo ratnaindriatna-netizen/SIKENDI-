@@ -12,7 +12,12 @@ import {
 import { motion } from 'motion/react';
 import { useAppStore } from '../context/AppStore';
 import { type HospitalDocument, type HospitalUnit } from '../types/qr';
-import { analyzeDocumentHealth, incrementVersion } from '../utils/documentLogic';
+import {
+  analyzeDocumentHealth,
+  canViewComplianceAlertForDocument,
+  formatDisplayDocNumber,
+  incrementVersion,
+} from '../utils/documentLogic';
 import { useServerWibClock } from '../hooks/useServerWibClock';
 import { formatWibDateOnly, formatWibDateTime, getWibDateKey } from '../utils/wibTime';
 import { PageHeroBanner } from './PageHeroBanner';
@@ -102,14 +107,14 @@ export const TimesheetsView: React.FC = () => {
   const monitored = useMemo(() => {
     const refDate = new Date(`${wibDateKey}T05:00:00.000Z`);
     return documents
-      .filter((d) => d.stage === 'evaluation')
+      .filter((d) => d.stage === 'evaluation' && canViewComplianceAlertForDocument(currentUser, d))
       .map((doc) => {
         const health = analyzeDocumentHealth(doc, refDate);
         const bucket = getExclusiveTimesheetBucket(health);
         return { doc, health, bucket };
       })
       .sort((a, b) => a.health.daysUntilExpiry - b.health.daysUntilExpiry);
-  }, [documents, wibDateKey]);
+  }, [documents, wibDateKey, currentUser]);
 
   // Every document belongs to exactly ONE status bucket at a time (Expired is strictly separated from Review Tahunan)
   const counts = useMemo(() => {
@@ -142,11 +147,12 @@ export const TimesheetsView: React.FC = () => {
       users.find((u) => u.unit === doc.unit && u.active) ??
       users.find((u) => u.role === 'admin_qr');
     const recipientEmail = unitOwner?.email ?? 'admin.qr@mayapadahospital.com';
+    const displayNum = formatDisplayDocNumber(doc);
     setReminderModalDoc({
       doc,
       alertType,
       recipientEmail,
-      subject: `[Pengingat QR] ${alertType}: ${doc.docNumber} — ${doc.title}`,
+      subject: `[Pengingat QR] ${alertType}: ${displayNum ? `${displayNum} — ` : ''}${doc.title}`,
     });
   };
 
@@ -322,8 +328,12 @@ export const TimesheetsView: React.FC = () => {
                       <td className="py-3.5 px-4 max-w-md">
                         <p className="font-semibold text-slate-900 leading-snug">{doc.title}</p>
                         <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500">
-                          <span className="font-mono whitespace-nowrap">{doc.docNumber}</span>
-                          <span className="whitespace-nowrap">· Unit {doc.unit}</span>
+                          {formatDisplayDocNumber(doc) && (
+                            <span className="font-mono whitespace-nowrap">
+                              {formatDisplayDocNumber(doc)} ·
+                            </span>
+                          )}
+                          <span className="whitespace-nowrap">Unit {doc.unit}</span>
                           <span className="font-mono whitespace-nowrap">· {doc.version}</span>
                         </div>
                       </td>
@@ -518,7 +528,10 @@ export const TimesheetsView: React.FC = () => {
                 <p>
                   Melalui sistem QR Portal Mayapada Hospital Kuningan (MHKN), kami menginformasikan bahwa dokumen{' '}
                   <strong>
-                    {reminderModalDoc.doc.docNumber} — {reminderModalDoc.doc.title}
+                    {formatDisplayDocNumber(reminderModalDoc.doc)
+                      ? `${formatDisplayDocNumber(reminderModalDoc.doc)} — `
+                      : ''}
+                    {reminderModalDoc.doc.title}
                   </strong>{' '}
                   masuk kategori peringatan <strong>{reminderModalDoc.alertType}</strong> (Masa
                   berlaku hingga {formatWibDateOnly(reminderModalDoc.doc.expiryDate, 'Belum ditetapkan')}).
@@ -579,7 +592,10 @@ export const TimesheetsView: React.FC = () => {
                   Tahap 6 · Gateway Evaluasi Berkala
                 </h3>
                 <p className="text-xs text-slate-500 font-mono mt-0.5">
-                  {evalModalDoc.docNumber} ({evalModalDoc.version})
+                  {formatDisplayDocNumber(evalModalDoc)
+                    ? `${formatDisplayDocNumber(evalModalDoc)} `
+                    : ''}
+                  ({evalModalDoc.version})
                 </p>
               </div>
               <button

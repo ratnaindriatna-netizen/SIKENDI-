@@ -25,6 +25,7 @@ import {
   canApproveKadep,
   canApproveKadiv,
   canEditDocumentContent,
+  formatDisplayDocNumber,
   getDocumentCategoryLabel,
   getDocumentWorkflowPolicy,
   getInitialSubmissionStage,
@@ -569,12 +570,13 @@ export const RevisionDocumentsTab: React.FC = () => {
                       <div className="lg:col-span-4 min-w-0">
                         <p className="font-bold text-slate-900 line-clamp-1">{doc.title}</p>
                         <p className="text-[11px] text-slate-500 lg:hidden font-mono mt-0.5 truncate">
-                          {doc.docNumber} · {getRegulationFolderLabel(doc.category)} · Unit {doc.unit}
+                          {formatDisplayDocNumber(doc) ? `${formatDisplayDocNumber(doc)} · ` : ''}
+                          {getRegulationFolderLabel(doc.category)} · Unit {doc.unit}
                         </p>
                       </div>
 
                       <div className="hidden lg:block lg:col-span-2 font-mono font-semibold text-[#0065A4] truncate">
-                        {doc.docNumber}
+                        {formatDisplayDocNumber(doc) || '—'}
                       </div>
 
                       <div className="hidden lg:block lg:col-span-1 text-slate-700 font-medium truncate">
@@ -627,9 +629,11 @@ export const RevisionDocumentsTab: React.FC = () => {
                               <RotateCcw className="w-3 h-3" />
                               <span>{fullStatusLabel}</span>
                             </span>
-                            <span className="font-mono text-xs font-bold text-[#0065A4]">
-                              {doc.docNumber}
-                            </span>
+                            {formatDisplayDocNumber(doc) && (
+                              <span className="font-mono text-xs font-bold text-[#0065A4]">
+                                {formatDisplayDocNumber(doc)}
+                              </span>
+                            )}
                             <span className="rounded-full bg-slate-100 border border-slate-200 px-2.5 py-0.5 text-[11px] font-semibold text-slate-700">
                               {getDocumentCategoryLabel(doc.category)}
                             </span>
@@ -750,7 +754,8 @@ export const RevisionDocumentsTab: React.FC = () => {
                     <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
                       <div>
                         <h4 className="text-sm font-bold text-[#004E82]">
-                          Panel Perbaikan Revisi — {getDocumentCategoryLabel(doc.category)} ({doc.docNumber})
+                          Panel Perbaikan Revisi — {getDocumentCategoryLabel(doc.category)}
+                          {formatDisplayDocNumber(doc) ? ` (${formatDisplayDocNumber(doc)})` : ''}
                         </h4>
                         <p className="text-[11px] text-slate-500 mt-0.5">
                           {doc.spoData || doc.kebijakanData

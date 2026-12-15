@@ -48,15 +48,35 @@ service cloud.firestore {
         || (isVerifiedUser() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
     }
 
+    function staffProfile() {
+      return get(/databases/$(database)/documents/staff_directory/$(request.auth.uid)).data;
+    }
+
     function isActiveStaff() {
       return isVerifiedUser()
         && exists(/databases/$(database)/documents/staff_directory/$(request.auth.uid))
-        && get(/databases/$(database)/documents/staff_directory/$(request.auth.uid)).data.active == true;
+        && staffProfile().active == true;
+    }
+
+    function isDirektur() {
+      return isActiveStaff() && staffProfile().role == 'direktur';
     }
 
     function isNonReadOnlyStaff() {
+      return isActiveStaff() && staffProfile().role != 'direktur';
+    }
+
+    function isUnitInStaffScope(targetUnit) {
       return isActiveStaff()
-        && get(/databases/$(database)/documents/staff_directory/$(request.auth.uid)).data.role != 'direktur';
+        && targetUnit is string
+        && (
+          staffProfile().unit == targetUnit
+          || (
+            'managedUnits' in staffProfile()
+            && staffProfile().managedUnits is list
+            && targetUnit in staffProfile().managedUnits
+          )
+        );
     }
 
     function isValidRole(role) {
@@ -77,6 +97,14 @@ service cloud.firestore {
         'Program Kerja',
         'Laporan Evaluasi'
       ];
+    }
+
+    function isNoNumberCategory(cat) {
+      return cat is string && cat in ['Program Kerja', 'Laporan Evaluasi'];
+    }
+
+    function isPreNumberingCategory(cat) {
+      return cat is string && cat in ['Pedoman', 'Panduan', 'SK'];
     }
 
     function isValidDocStage(stage) {
@@ -104,7 +132,17 @@ service cloud.firestore {
     function isValidStringList(listVal, maxItems) {
       return listVal is list
         && listVal.size() <= maxItems
-        && (listVal.size() == 0 || (listVal[0] is string && listVal[0].size() >= 1 && listVal[0].size() <= 80));
+        && (listVal.size() == 0 || (listVal[0] is string && listVal[0].size() >= 1 && listVal[0].size() <= 120));
+    }
+
+    function hasIssuedNumberingRequest(data) {
+      return 'numberingRequestId' in data
+        && isValidId(data.numberingRequestId)
+        && exists(/databases/$(database)/documents/numbering_requests/$(data.numberingRequestId))
+        && get(/databases/$(database)/documents/numbering_requests/$(data.numberingRequestId)).data.status == 'diterbitkan'
+        && get(/databases/$(database)/documents/numbering_requests/$(data.numberingRequestId)).data.category == data.category
+        && get(/databases/$(database)/documents/numbering_requests/$(data.numberingRequestId)).data.unit == data.unit
+        && get(/databases/$(database)/documents/numbering_requests/$(data.numberingRequestId)).data.issuedDocNumber == data.docNumber;
     }
 
     // =========================================================================
@@ -147,12 +185,13 @@ service cloud.firestore {
 
     function isValidStaffDirectoryEntry(data, docId) {
       return data.keys().hasAll(['uid', 'accountId', 'role', 'unit', 'active', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'accountId', 'role', 'unit', 'active', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'accountId', 'role', 'unit', 'managedUnits', 'active', 'createdAt', 'updatedAt'])
         && isValidId(data.uid)
         && data.uid == docId
         && isValidId(data.accountId)
         && isValidRole(data.role)
         && data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 80
+        && (!('managedUnits' in data) || isValidStringList(data.managedUnits, 40))
         && data.active is bool
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -184,14 +223,18 @@ service cloud.firestore {
           'inputType', 'description', 'tags', 'stage', 'workflowSubStatus', 'visibility',
           'createdBy', 'ownerUid', 'effectiveDate', 'expiryDate', 'createdAtDate',
           'lastReviewedAt', 'distributed', 'socialized', 'wordFileName', 'pdfFileName',
-          'createdAt', 'updatedAt'
+          'numberingRequestId', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && data.id == docId
-        && data.docNumber is string && data.docNumber.size() >= 1 && data.docNumber.size() <= 120
+        && isValidDocCategory(data.category)
+        && (
+          isNoNumberCategory(data.category)
+            ? (data.docNumber is string && data.docNumber == '')
+            : (data.docNumber is string && data.docNumber.size() >= 1 && data.docNumber.size() <= 120)
+        )
         && data.sequenceNumber is number && data.sequenceNumber >= 0 && data.sequenceNumber <= 999999
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 240
-        && isValidDocCategory(data.category)
         && data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 80
         && data.version is string && data.version.size() >= 1 && data.version.size() <= 32
         && data.inputType is string && data.inputType in ['upload', 'builder', 'blank_form']
@@ -210,6 +253,78 @@ service cloud.firestore {
         && data.socialized is bool
         && (!('wordFileName' in data) || (data.wordFileName is string && data.wordFileName.size() <= 240))
         && (!('pdfFileName' in data) || (data.pdfFileName is string && data.pdfFileName.size() <= 240))
+        && (!('numberingRequestId' in data) || (data.numberingRequestId is string && data.numberingRequestId.size() <= 120))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPortalNotification(data, notifId) {
+      return data.keys().hasAll([
+          'id', 'eventType', 'docId', 'docNumber', 'docTitle', 'unit', 'actorName',
+          'badgeLabel', 'title', 'description', 'severity', 'targetAction',
+          'createdAtIso', 'ownerUid', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'eventType', 'docId', 'docNumber', 'docTitle', 'docCategory', 'unit',
+          'actorName', 'actorId', 'badgeLabel', 'title', 'description', 'noteSummary',
+          'severity', 'targetAction', 'createdAtIso', 'recipientRoles',
+          'recipientUserIds', 'numberingRequestId', 'ownerUid', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && data.id == notifId
+        && data.eventType is string && data.eventType.size() >= 1 && data.eventType.size() <= 64
+        && data.docId is string && data.docId.size() >= 1 && data.docId.size() <= 120
+        && data.docNumber is string && data.docNumber.size() <= 120
+        && data.docTitle is string && data.docTitle.size() >= 1 && data.docTitle.size() <= 240
+        && (!('docCategory' in data) || isValidDocCategory(data.docCategory))
+        && data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 80
+        && data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 120
+        && (!('actorId' in data) || (data.actorId is string && data.actorId.size() <= 120))
+        && data.badgeLabel is string && data.badgeLabel.size() >= 1 && data.badgeLabel.size() <= 80
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 240
+        && data.description is string && data.description.size() <= 1000
+        && (!('noteSummary' in data) || (data.noteSummary is string && data.noteSummary.size() <= 400))
+        && data.severity is string && data.severity in ['info', 'warning', 'critical']
+        && data.targetAction is string && data.targetAction in ['approval_queue', 'document_detail', 'numbering_requests']
+        && data.createdAtIso is string && data.createdAtIso.size() >= 10 && data.createdAtIso.size() <= 48
+        && (!('recipientRoles' in data) || isValidStringList(data.recipientRoles, 10))
+        && (!('recipientUserIds' in data) || isValidStringList(data.recipientUserIds, 20))
+        && (!('numberingRequestId' in data) || (data.numberingRequestId is string && data.numberingRequestId.size() <= 120))
+        && isValidId(data.ownerUid)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidNumberingRequest(data, reqId) {
+      return data.keys().hasAll([
+          'id', 'category', 'title', 'unit', 'notes', 'status',
+          'requestedByUserId', 'requestedByName', 'requestedByRole',
+          'requestedAt', 'ownerUid', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'category', 'title', 'unit', 'notes', 'status',
+          'requestedByUserId', 'requestedByName', 'requestedByRole', 'requestedAt',
+          'issuedDocNumber', 'rejectionReason', 'processedByUserId',
+          'processedByName', 'processedAt', 'usedDocumentId',
+          'ownerUid', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == reqId
+        && isPreNumberingCategory(data.category)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 240
+        && data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 80
+        && data.notes is string && data.notes.size() <= 1000
+        && data.status is string && data.status in ['menunggu', 'diterbitkan', 'ditolak']
+        && data.requestedByUserId is string && data.requestedByUserId.size() >= 1 && data.requestedByUserId.size() <= 120
+        && data.requestedByName is string && data.requestedByName.size() >= 1 && data.requestedByName.size() <= 120
+        && isValidRole(data.requestedByRole)
+        && data.requestedAt is string && data.requestedAt.size() >= 10 && data.requestedAt.size() <= 48
+        && (!('issuedDocNumber' in data) || (data.issuedDocNumber is string && data.issuedDocNumber.size() <= 120))
+        && (!('rejectionReason' in data) || (data.rejectionReason is string && data.rejectionReason.size() <= 500))
+        && (!('processedByUserId' in data) || (data.processedByUserId is string && data.processedByUserId.size() <= 120))
+        && (!('processedByName' in data) || (data.processedByName is string && data.processedByName.size() <= 120))
+        && (!('processedAt' in data) || (data.processedAt is string && data.processedAt.size() <= 48))
+        && (!('usedDocumentId' in data) || (data.usedDocumentId is string && data.usedDocumentId.size() <= 120))
+        && isValidId(data.ownerUid)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -220,11 +335,15 @@ service cloud.firestore {
         && get(acctPath).data.active == true
         && get(acctPath).data.email.lower() == verifiedEmailLower()
         && get(acctPath).data.role == data.role
-        && get(acctPath).data.unit == data.unit;
+        && get(acctPath).data.unit == data.unit
+        && (
+          !('managedUnits' in data)
+          || ('managedUnits' in get(acctPath).data && get(acctPath).data.managedUnits == data.managedUnits)
+        );
     }
 
     // =========================================================================
-    // Collection Rules (All 5 Blueprint Collections)
+    // Collection Rules (All 7 Blueprint Collections)
     // =========================================================================
 
     // 1. /admins/{userId}
@@ -299,7 +418,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'accountId', 'role', 'unit', 'active', 'updatedAt'
+          'accountId', 'role', 'unit', 'managedUnits', 'active', 'updatedAt'
         ])
         && (
           isAdmin()
@@ -347,12 +466,14 @@ service cloud.firestore {
         && (
           existing().ownerUid == request.auth.uid
           || isAdmin()
+          || isDirektur()
           || (existing().visibility == 'hospital_staff' && isActiveStaff())
         );
       allow list: if isVerifiedUser()
         && (
           existing().ownerUid == request.auth.uid
           || isAdmin()
+          || isDirektur()
           || (existing().visibility == 'hospital_staff' && isActiveStaff())
         );
       allow create: if isVerifiedUser()
@@ -365,9 +486,18 @@ service cloud.firestore {
           isAdmin()
           || (
             isNonReadOnlyStaff()
+            && isUnitInStaffScope(incoming().unit)
             && isNonTerminalContributorStage(incoming().stage)
             && incoming().sequenceNumber == 0
-            && incoming().docNumber in ['Menunggu Penomoran QR', 'DRAFT']
+            && (
+              (isNoNumberCategory(incoming().category) && incoming().docNumber == '')
+              || (isPreNumberingCategory(incoming().category) && hasIssuedNumberingRequest(incoming()))
+              || (
+                !isNoNumberCategory(incoming().category)
+                && !isPreNumberingCategory(incoming().category)
+                && incoming().docNumber in ['Menunggu Penomoran QR', 'DRAFT']
+              )
+            )
           )
         );
       allow update: if isVerifiedUser()
@@ -385,7 +515,7 @@ service cloud.firestore {
               'docNumber', 'sequenceNumber', 'title', 'category', 'unit', 'version',
               'inputType', 'description', 'tags', 'stage', 'workflowSubStatus', 'visibility',
               'effectiveDate', 'expiryDate', 'lastReviewedAt', 'distributed', 'socialized',
-              'wordFileName', 'pdfFileName', 'updatedAt'
+              'wordFileName', 'pdfFileName', 'numberingRequestId', 'updatedAt'
             ])
           )
           ||
@@ -402,6 +532,111 @@ service cloud.firestore {
           )
         );
       allow delete: if isVerifiedUser() && isValidId(docId) && isAdmin();
+    }
+
+    // 6. /portal_notifications/{notifId} (Immutable real-time workflow & numbering alerts, unit-scoped)
+    match /portal_notifications/{notifId} {
+      allow get: if isVerifiedUser()
+        && isValidId(notifId)
+        && (
+          isAdmin()
+          || isDirektur()
+          || existing().ownerUid == request.auth.uid
+          || isUnitInStaffScope(existing().unit)
+        );
+      allow list: if isVerifiedUser()
+        && (
+          isAdmin()
+          || isDirektur()
+          || existing().ownerUid == request.auth.uid
+          || isUnitInStaffScope(existing().unit)
+        );
+      allow create: if isVerifiedUser()
+        && isValidId(notifId)
+        && isValidPortalNotification(incoming(), notifId)
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && (isAdmin() || (isNonReadOnlyStaff() && isUnitInStaffScope(incoming().unit)));
+      allow update: if false;
+      allow delete: if isVerifiedUser() && isValidId(notifId) && isAdmin();
+    }
+
+    // 7. /numbering_requests/{reqId} (Pre-numbering gate to Admin QR for Pedoman, Panduan, SK)
+    match /numbering_requests/{reqId} {
+      allow get: if isVerifiedUser()
+        && isValidId(reqId)
+        && (
+          isAdmin()
+          || isDirektur()
+          || existing().ownerUid == request.auth.uid
+          || isUnitInStaffScope(existing().unit)
+        );
+      allow list: if isVerifiedUser()
+        && (
+          isAdmin()
+          || isDirektur()
+          || existing().ownerUid == request.auth.uid
+          || isUnitInStaffScope(existing().unit)
+        );
+      allow create: if isVerifiedUser()
+        && isValidId(reqId)
+        && isValidNumberingRequest(incoming(), reqId)
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isNonReadOnlyStaff()
+            && isUnitInStaffScope(incoming().unit)
+            && incoming().status == 'menunggu'
+            && !('issuedDocNumber' in incoming())
+            && !('rejectionReason' in incoming())
+            && !('processedByUserId' in incoming())
+            && !('processedByName' in incoming())
+            && !('processedAt' in incoming())
+          )
+        );
+      allow update: if isVerifiedUser()
+        && isValidId(reqId)
+        && isValidNumberingRequest(incoming(), reqId)
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().category == existing().category
+        && incoming().unit == existing().unit
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Tier 1: Only Admin QR can issue a document number or reject with mandatory reason
+          (
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'issuedDocNumber', 'rejectionReason',
+              'processedByUserId', 'processedByName', 'processedAt',
+              'usedDocumentId', 'updatedAt'
+            ])
+            && (
+              incoming().status != 'diterbitkan'
+              || ('issuedDocNumber' in incoming() && incoming().issuedDocNumber.size() >= 1)
+            )
+            && (
+              incoming().status != 'ditolak'
+              || ('rejectionReason' in incoming() && incoming().rejectionReason.size() >= 1)
+            )
+          )
+          ||
+          // Tier 2: Unit requester linking usedDocumentId after Admin QR issued the number
+          (
+            isNonReadOnlyStaff()
+            && existing().status == 'diterbitkan'
+            && incoming().status == 'diterbitkan'
+            && (existing().ownerUid == request.auth.uid || isUnitInStaffScope(existing().unit))
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'usedDocumentId', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isVerifiedUser() && isValidId(reqId) && isAdmin();
     }
   }
 }

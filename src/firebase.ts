@@ -15,20 +15,27 @@ import {
   getDocs,
   getFirestore,
   limit,
+  onSnapshot,
   query,
   serverTimestamp,
   setDoc,
   updateDoc,
   where,
+  type Unsubscribe,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 import type {
   HospitalDocument,
   HospitalUnit,
+  NumberingRequest,
+  NumberingRequestCategory,
+  NumberingRequestStatus,
   UnitMasterEntry,
   UserAccount,
   UserPositionLevel,
   UserRole,
+  WorkflowEventNotification,
+  WorkflowEventType,
 } from './types/qr';
 
 const app = initializeApp(firebaseConfig);
@@ -231,16 +238,24 @@ export async function resolveFirebasePortalIdentity(
     try {
       const staffRef = doc(db, 'staff_directory', fbUser.uid);
       const existingStaff = await getDoc(staffRef);
+      const staffManagedUnits =
+        matchedAccount.managedUnits && matchedAccount.managedUnits.length > 0
+          ? clampStringList(matchedAccount.managedUnits, 40)
+          : undefined;
       if (existingStaff.exists()) {
-        await updateDoc(staffRef, {
+        const staffPatch: Record<string, unknown> = {
           accountId: matchedAccount.id,
           role: matchedAccount.role,
           unit: matchedAccount.unit,
           active: true,
           updatedAt: serverTimestamp(),
-        });
+        };
+        if (staffManagedUnits) {
+          staffPatch.managedUnits = staffManagedUnits;
+        }
+        await updateDoc(staffRef, staffPatch);
       } else {
-        await setDoc(staffRef, {
+        const staffPayload: Record<string, unknown> = {
           uid: fbUser.uid,
           accountId: matchedAccount.id,
           role: matchedAccount.role,
@@ -248,7 +263,11 @@ export async function resolveFirebasePortalIdentity(
           active: true,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
-        });
+        };
+        if (staffManagedUnits) {
+          staffPayload.managedUnits = staffManagedUnits;
+        }
+        await setDoc(staffRef, staffPayload);
       }
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, staffPath);
@@ -492,12 +511,14 @@ export async function listFirestoreDocuments(
     const snap = await getDocs(q);
     return snap.docs.map((d) => {
       const data = d.data();
+      const cat = data.category as HospitalDocument['category'];
+      const noNumCat = cat === 'Program Kerja' || cat === 'Laporan Evaluasi';
       return {
         id: d.id,
-        docNumber: clampString(data.docNumber, 120, 'DRAFT'),
+        docNumber: noNumCat ? '' : clampString(data.docNumber, 120, 'DRAFT'),
         sequenceNumber: typeof data.sequenceNumber === 'number' ? data.sequenceNumber : 0,
         title: clampString(data.title, 240, 'Dokumen'),
-        category: data.category as HospitalDocument['category'],
+        category: cat,
         unit: clampString(data.unit, 80, 'QR') as HospitalUnit,
         version: clampString(data.version, 32, 'v1.0'),
         inputType: (data.inputType || 'upload') as HospitalDocument['inputType'],
@@ -517,6 +538,8 @@ export async function listFirestoreDocuments(
         socialized: Boolean(data.socialized),
         wordFileName: typeof data.wordFileName === 'string' ? data.wordFileName : undefined,
         pdfFileName: typeof data.pdfFileName === 'string' ? data.pdfFileName : undefined,
+        numberingRequestId:
+          typeof data.numberingRequestId === 'string' ? data.numberingRequestId : undefined,
       };
     });
   } catch (error) {
@@ -533,6 +556,8 @@ export async function saveFirestoreDocumentMetadata(
   const safeId = sanitizeFirestoreId(docItem.id, 'doc');
   const docPath = `portal_documents/${safeId}`;
   const ref = doc(db, 'portal_documents', safeId);
+  const noNumCat = docItem.category === 'Program Kerja' || docItem.category === 'Laporan Evaluasi';
+  const normalizedDocNum = noNumCat ? '' : clampString(docItem.docNumber, 120, 'DRAFT');
 
   try {
     const snap = await getDoc(ref);
@@ -557,8 +582,10 @@ export async function saveFirestoreDocumentMetadata(
         patch.pdfFileName = clampString(docItem.pdfFileName, 240);
       }
       if (isAdminUser) {
-        patch.docNumber = clampString(docItem.docNumber, 120, 'DRAFT');
-        patch.sequenceNumber = Math.max(0, Math.min(999999, Number(docItem.sequenceNumber || 0)));
+        patch.docNumber = normalizedDocNum;
+        patch.sequenceNumber = noNumCat
+          ? 0
+          : Math.max(0, Math.min(999999, Number(docItem.sequenceNumber || 0)));
         patch.category = docItem.category;
         patch.unit = clampString(docItem.unit, 80, 'QR');
         patch.inputType = docItem.inputType || 'upload';
@@ -571,8 +598,10 @@ export async function saveFirestoreDocumentMetadata(
     } else {
       const payload: Record<string, unknown> = {
         id: safeId,
-        docNumber: clampString(docItem.docNumber, 120, 'DRAFT'),
-        sequenceNumber: Math.max(0, Math.min(999999, Number(docItem.sequenceNumber || 0))),
+        docNumber: normalizedDocNum,
+        sequenceNumber: noNumCat
+          ? 0
+          : Math.max(0, Math.min(999999, Number(docItem.sequenceNumber || 0))),
         title: clampString(docItem.title, 240, 'Dokumen'),
         category: docItem.category,
         unit: clampString(docItem.unit, 80, 'QR'),
@@ -602,9 +631,261 @@ export async function saveFirestoreDocumentMetadata(
       if (docItem.pdfFileName) {
         payload.pdfFileName = clampString(docItem.pdfFileName, 240);
       }
+      if (docItem.numberingRequestId) {
+        payload.numberingRequestId = clampString(docItem.numberingRequestId, 120);
+      }
       await setDoc(ref, payload);
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, docPath);
   }
 }
+
+export async function saveFirestoreNotification(
+  evt: WorkflowEventNotification
+): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) return;
+  const safeId = sanitizeFirestoreId(evt.id, 'notif');
+  const docPath = `portal_notifications/${safeId}`;
+  const ref = doc(db, 'portal_notifications', safeId);
+  try {
+    const payload: Record<string, unknown> = {
+      id: safeId,
+      eventType: evt.eventType,
+      docId: clampString(evt.docId, 120, 'doc'),
+      docNumber: clampString(evt.docNumber, 120, ''),
+      docTitle: clampString(evt.docTitle, 240, 'Dokumen'),
+      unit: clampString(evt.unit, 80, 'QR'),
+      actorName: clampString(evt.actorName, 120, 'Staf MHKN'),
+      badgeLabel: clampString(evt.badgeLabel, 80, 'Notifikasi'),
+      title: clampString(evt.title, 240, 'Notifikasi Dokumen'),
+      description: clampString(evt.description, 1000, ''),
+      severity: evt.severity,
+      targetAction: evt.targetAction,
+      createdAtIso: clampString(evt.createdAt, 48, new Date().toISOString()),
+      ownerUid: uid,
+      createdAt: serverTimestamp(),
+    };
+    if (evt.docCategory) payload.docCategory = evt.docCategory;
+    if (evt.noteSummary) payload.noteSummary = clampString(evt.noteSummary, 400);
+    if (evt.actorId) payload.actorId = clampString(evt.actorId, 120);
+    if (evt.recipientRoles && evt.recipientRoles.length > 0) {
+      payload.recipientRoles = clampStringList(evt.recipientRoles, 10, 32);
+    }
+    if (evt.recipientUserIds && evt.recipientUserIds.length > 0) {
+      payload.recipientUserIds = clampStringList(evt.recipientUserIds, 20, 120);
+    }
+    if (evt.numberingRequestId) {
+      payload.numberingRequestId = clampString(evt.numberingRequestId, 120);
+    }
+    await setDoc(ref, payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, docPath);
+  }
+}
+
+export interface FirestoreSubscriptionScope {
+  isAdmin: boolean;
+  role: UserRole;
+  unit: string;
+  managedUnits?: string[];
+}
+
+function buildScopedCollectionQuery(
+  colName: string,
+  scope: FirestoreSubscriptionScope,
+  maxItems: number
+) {
+  if (scope.isAdmin || scope.role === 'admin_qr' || scope.role === 'direktur') {
+    return query(collection(db, colName), limit(maxItems));
+  }
+  const allowedUnits = Array.from(
+    new Set([scope.unit, ...(scope.managedUnits || [])].map((u) => u.trim()).filter(Boolean))
+  ).slice(0, 30);
+  if (allowedUnits.length === 1) {
+    return query(collection(db, colName), where('unit', '==', allowedUnits[0]), limit(maxItems));
+  }
+  if (allowedUnits.length > 1) {
+    return query(collection(db, colName), where('unit', 'in', allowedUnits), limit(maxItems));
+  }
+  return query(
+    collection(db, colName),
+    where('ownerUid', '==', auth.currentUser?.uid || ''),
+    limit(maxItems)
+  );
+}
+
+export function subscribeFirestoreNotifications(
+  scope: FirestoreSubscriptionScope,
+  onUpdate: (items: WorkflowEventNotification[]) => void
+): Unsubscribe {
+  if (!auth.currentUser) {
+    return () => {};
+  }
+  const q = buildScopedCollectionQuery('portal_notifications', scope, 100);
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items: WorkflowEventNotification[] = snap.docs.map((d) => {
+        const data = d.data();
+        return {
+          id: clampString(data.id, 120, d.id),
+          eventType: clampString(data.eventType, 64, 'entered_qr_review') as WorkflowEventType,
+          docId: clampString(data.docId, 120, ''),
+          docNumber: clampString(data.docNumber, 120, ''),
+          docTitle: clampString(data.docTitle, 240, 'Dokumen'),
+          docCategory:
+            typeof data.docCategory === 'string'
+              ? (data.docCategory as HospitalDocument['category'])
+              : undefined,
+          unit: clampString(data.unit, 80, 'QR') as HospitalUnit,
+          actorName: clampString(data.actorName, 120, 'Staf MHKN'),
+          actorId: typeof data.actorId === 'string' ? data.actorId : undefined,
+          badgeLabel: clampString(data.badgeLabel, 80, 'Notifikasi'),
+          title: clampString(data.title, 240, 'Notifikasi Dokumen'),
+          description: clampString(data.description, 1000, ''),
+          noteSummary: typeof data.noteSummary === 'string' ? data.noteSummary : undefined,
+          severity:
+            data.severity === 'critical' || data.severity === 'warning' || data.severity === 'info'
+              ? data.severity
+              : 'info',
+          targetAction:
+            data.targetAction === 'document_detail' ||
+            data.targetAction === 'numbering_requests'
+              ? data.targetAction
+              : 'approval_queue',
+          createdAt: clampString(data.createdAtIso, 48, new Date().toISOString()),
+          recipientRoles: Array.isArray(data.recipientRoles)
+            ? (clampStringList(data.recipientRoles, 10, 32) as UserRole[])
+            : undefined,
+          recipientUserIds: Array.isArray(data.recipientUserIds)
+            ? clampStringList(data.recipientUserIds, 20, 120)
+            : undefined,
+          numberingRequestId:
+            typeof data.numberingRequestId === 'string' ? data.numberingRequestId : undefined,
+        };
+      });
+      onUpdate(items);
+    },
+    (error) => {
+      console.error('Firestore notifications listener error:', error.message);
+    }
+  );
+}
+
+export async function saveFirestoreNumberingRequest(
+  req: NumberingRequest
+): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) return;
+  const safeId = sanitizeFirestoreId(req.id, 'numreq');
+  const docPath = `numbering_requests/${safeId}`;
+  const ref = doc(db, 'numbering_requests', safeId);
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      const patch: Record<string, unknown> = {
+        status: req.status,
+        updatedAt: serverTimestamp(),
+      };
+      if (req.issuedDocNumber !== undefined) {
+        patch.issuedDocNumber = clampString(req.issuedDocNumber, 120);
+      }
+      if (req.rejectionReason !== undefined) {
+        patch.rejectionReason = clampString(req.rejectionReason, 500);
+      }
+      if (req.processedByUserId !== undefined) {
+        patch.processedByUserId = clampString(req.processedByUserId, 120);
+      }
+      if (req.processedByName !== undefined) {
+        patch.processedByName = clampString(req.processedByName, 120);
+      }
+      if (req.processedAt !== undefined) {
+        patch.processedAt = clampString(req.processedAt, 48);
+      }
+      if (req.usedDocumentId !== undefined) {
+        patch.usedDocumentId = clampString(req.usedDocumentId, 120);
+      }
+      await updateDoc(ref, patch);
+    } else {
+      const payload: Record<string, unknown> = {
+        id: safeId,
+        category: req.category,
+        title: clampString(req.title, 240, 'Dokumen'),
+        unit: clampString(req.unit, 80, 'QR'),
+        notes: clampString(req.notes, 1000, ''),
+        status: req.status,
+        requestedByUserId: clampString(req.requestedByUserId, 120, uid),
+        requestedByName: clampString(req.requestedByName, 120, 'Pemohon'),
+        requestedByRole: req.requestedByRole,
+        requestedAt: clampString(req.requestedAt, 48, new Date().toISOString()),
+        ownerUid: uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      if (req.issuedDocNumber) payload.issuedDocNumber = clampString(req.issuedDocNumber, 120);
+      if (req.rejectionReason) payload.rejectionReason = clampString(req.rejectionReason, 500);
+      if (req.processedByUserId) payload.processedByUserId = clampString(req.processedByUserId, 120);
+      if (req.processedByName) payload.processedByName = clampString(req.processedByName, 120);
+      if (req.processedAt) payload.processedAt = clampString(req.processedAt, 48);
+      if (req.usedDocumentId) payload.usedDocumentId = clampString(req.usedDocumentId, 120);
+      await setDoc(ref, payload);
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, docPath);
+  }
+}
+
+export function subscribeFirestoreNumberingRequests(
+  scope: FirestoreSubscriptionScope,
+  onUpdate: (items: NumberingRequest[]) => void
+): Unsubscribe {
+  if (!auth.currentUser) {
+    return () => {};
+  }
+  const q = buildScopedCollectionQuery('numbering_requests', scope, 200);
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items: NumberingRequest[] = snap.docs.map((d) => {
+        const data = d.data();
+        return {
+          id: clampString(data.id, 120, d.id),
+          category: clampString(data.category, 32, 'Pedoman') as NumberingRequestCategory,
+          title: clampString(data.title, 240, 'Dokumen'),
+          unit: clampString(data.unit, 80, 'QR') as HospitalUnit,
+          notes: clampString(data.notes, 1000, ''),
+          status:
+            data.status === 'diterbitkan' || data.status === 'ditolak'
+              ? (data.status as NumberingRequestStatus)
+              : 'menunggu',
+          requestedByUserId: clampString(data.requestedByUserId, 120, ''),
+          requestedByName: clampString(data.requestedByName, 120, 'Pemohon'),
+          requestedByRole: clampString(data.requestedByRole, 32, 'kanit') as UserRole,
+          requestedAt: clampString(data.requestedAt, 48, new Date().toISOString()),
+          issuedDocNumber:
+            typeof data.issuedDocNumber === 'string' && data.issuedDocNumber
+              ? data.issuedDocNumber
+              : undefined,
+          rejectionReason:
+            typeof data.rejectionReason === 'string' && data.rejectionReason
+              ? data.rejectionReason
+              : undefined,
+          processedByUserId:
+            typeof data.processedByUserId === 'string' ? data.processedByUserId : undefined,
+          processedByName:
+            typeof data.processedByName === 'string' ? data.processedByName : undefined,
+          processedAt: typeof data.processedAt === 'string' ? data.processedAt : undefined,
+          usedDocumentId:
+            typeof data.usedDocumentId === 'string' ? data.usedDocumentId : undefined,
+        };
+      });
+      onUpdate(items);
+    },
+    (error) => {
+      console.error('Firestore numbering_requests listener error:', error.message);
+    }
+  );
+}
+

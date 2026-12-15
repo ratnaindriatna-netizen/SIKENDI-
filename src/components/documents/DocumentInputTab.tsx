@@ -2,25 +2,31 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertCircle,
   CheckCircle2,
+  Clock,
   Download,
   Eye,
   FileSpreadsheet,
   FileText,
   FileUp,
+  Hash,
   Info,
   Loader2,
   Lock,
+  Plus,
   RefreshCw,
   Save,
   Send,
   ShieldAlert,
   Trash2,
+  XCircle,
 } from 'lucide-react';
 import { useAppStore } from '../../context/AppStore';
 import {
   DOCUMENT_CATEGORIES,
   type DocumentCategory,
   type HospitalUnit,
+  type NumberingRequest,
+  type NumberingRequestCategory,
   type PedomanSubcategory,
 } from '../../types/qr';
 import {
@@ -31,6 +37,9 @@ import {
   canCreateRegulation,
   canManageDocNumber,
   canManageExpiryDate,
+  canViewNumberingRequest,
+  categoryRequiresDocNumber,
+  categoryRequiresPreNumbering,
   getAllowedInputUnits,
   getDocumentCategoryLabel,
   getDocumentWorkflowPolicy,
@@ -57,10 +66,23 @@ import {
   type MissingRequiredField,
 } from '../../utils/submissionValidation';
 import { getServerSyncedNow } from '../../hooks/useServerWibClock';
-import { getWibDateKey } from '../../utils/wibTime';
+import { formatWibDateTime, getWibDateKey } from '../../utils/wibTime';
 
 export const DocumentInputTab: React.FC = () => {
-  const { currentUser, users, documents, allUnits, createDocument, jumpToDocuments, addToast } = useAppStore();
+  const {
+    currentUser,
+    users,
+    documents,
+    numberingRequests,
+    allUnits,
+    masterUnits,
+    createDocument,
+    submitNumberingRequest,
+    issueNumberingRequest,
+    rejectNumberingRequest,
+    jumpToDocuments,
+    addToast,
+  } = useAppStore();
 
   const canCreate = canCreateRegulation(currentUser);
   const canEditExpiry = canManageExpiryDate(currentUser);
@@ -118,6 +140,29 @@ export const DocumentInputTab: React.FC = () => {
   const [picInputName, setPicInputName] = useState(currentUser?.name ?? '');
   const [programPicName, setProgramPicName] = useState(currentUser?.name ?? '');
   const [downloadingTemplate, setDownloadingTemplate] = useState(false);
+
+  // Point 7: Pre-numbering request workflow state for Pedoman, Panduan, SK
+  const [showNumberingForm, setShowNumberingForm] = useState(false);
+  const [reqCategory, setReqCategory] = useState<NumberingRequestCategory>('Pedoman');
+  const [reqTitle, setReqTitle] = useState('');
+  const [reqUnit, setReqUnit] = useState<HospitalUnit>(effectiveUnit);
+  const [reqNotes, setReqNotes] = useState('');
+  const [reqFormError, setReqFormError] = useState('');
+  const [selectedNumberingRequestId, setSelectedNumberingRequestId] = useState<string | null>(null);
+  const [issueNumberByReqId, setIssueNumberByReqId] = useState<Record<string, string>>({});
+  const [rejectReasonByReqId, setRejectReasonByReqId] = useState<Record<string, string>>({});
+  const [rejectingReqId, setRejectingReqId] = useState<string | null>(null);
+  const [numberingActionError, setNumberingActionError] = useState('');
+
+  useEffect(() => {
+    setReqUnit(effectiveUnit);
+  }, [effectiveUnit]);
+
+  useEffect(() => {
+    if (category === 'Pedoman' || category === 'Panduan' || category === 'SK') {
+      setReqCategory(category);
+    }
+  }, [category]);
 
   useEffect(() => {
     if (currentUser?.name) {
@@ -228,12 +273,44 @@ export const DocumentInputTab: React.FC = () => {
 
   const policy = useMemo(() => getDocumentWorkflowPolicy(category), [category]);
   const categoryLabel = getDocumentCategoryLabel(category);
+  const isAdminQr = currentUser?.role === 'admin_qr';
+  const requiresDocNumber = categoryRequiresDocNumber(category);
+  const requiresPreNumbering = categoryRequiresPreNumbering(category);
+
+  const visibleNumberingRequests = useMemo(
+    () => numberingRequests.filter((r) => canViewNumberingRequest(currentUser, r)),
+    [numberingRequests, currentUser]
+  );
+
+  const categoryNumberingRequests = useMemo(
+    () =>
+      requiresPreNumbering
+        ? visibleNumberingRequests.filter((r) => r.category === category)
+        : [],
+    [visibleNumberingRequests, category, requiresPreNumbering]
+  );
+
+  const activeSelectedRequest = useMemo(() => {
+    if (!selectedNumberingRequestId || !requiresPreNumbering) return null;
+    return (
+      numberingRequests.find(
+        (r) =>
+          r.id === selectedNumberingRequestId &&
+          r.category === category &&
+          r.status === 'diterbitkan' &&
+          !r.usedDocumentId
+      ) ?? null
+    );
+  }, [numberingRequests, selectedNumberingRequestId, requiresPreNumbering, category]);
+
+  const isLockedWaitingQrNumber =
+    requiresPreNumbering && !isAdminQr && !activeSelectedRequest;
 
   const autoPreview = useMemo(() => {
     const baseDate = effectiveDate || documentDate || today;
     const year = new Date(baseDate).getFullYear() || new Date().getFullYear();
-    return getNextDocumentNumber(documents, category, effectiveUnit, year);
-  }, [documents, category, effectiveUnit, effectiveDate, documentDate, today]);
+    return getNextDocumentNumber(documents, category, effectiveUnit, year, undefined, masterUnits);
+  }, [documents, category, effectiveUnit, effectiveDate, documentDate, today, masterUnits]);
 
   // Non-creator accounts (including Direktur in view-only mode) cannot create regulations
   if (!canCreate) {
@@ -287,7 +364,10 @@ export const DocumentInputTab: React.FC = () => {
         subcategory: category === 'Pedoman' ? pedomanSubcategory : undefined,
         unit: effectiveUnit,
         title: title.trim() || undefined,
-        docNumber: canEditDocNumber ? manualDocNumber.trim() || undefined : undefined,
+        docNumber: requiresDocNumber
+          ? activeSelectedRequest?.issuedDocNumber ||
+            (canEditDocNumber ? manualDocNumber.trim() || undefined : undefined)
+          : undefined,
         programPicName: programPicName.trim() || picInputName.trim() || undefined,
       });
 
@@ -418,6 +498,81 @@ export const DocumentInputTab: React.FC = () => {
     setConvertedVerification(null);
     setFormError('');
     setMissingFields([]);
+    setSelectedNumberingRequestId(null);
+  };
+
+  const handleSubmitNumberingRequestForm = (e: React.FormEvent) => {
+    e.preventDefault();
+    setReqFormError('');
+    const res = submitNumberingRequest({
+      category: reqCategory,
+      title: reqTitle,
+      unit: reqUnit,
+      notes: reqNotes,
+    });
+    if (!res.ok) {
+      setReqFormError(res.error ?? 'Gagal mengirim pengajuan penomoran.');
+      return;
+    }
+    setReqTitle('');
+    setReqNotes('');
+    setShowNumberingForm(false);
+  };
+
+  const handleSelectIssuedRequest = (req: NumberingRequest) => {
+    setCategory(req.category);
+    if (allowedUnits.includes(req.unit)) {
+      setSelectedUnit(req.unit);
+    }
+    setSelectedNumberingRequestId(req.id);
+    setTitle(req.title);
+    setManualDocNumber(req.issuedDocNumber ?? '');
+    setFormError('');
+    setMissingFields([]);
+    addToast({
+      type: 'info',
+      title: 'Siap Input Dokumen',
+      description: `Nomor resmi ${req.issuedDocNumber} terpasang otomatis untuk ${req.title}.`,
+    });
+  };
+
+  const handleIssueRequestNumber = (req: NumberingRequest) => {
+    setNumberingActionError('');
+    const suggested = getNextDocumentNumber(
+      documents,
+      req.category,
+      req.unit,
+      new Date().getFullYear(),
+      undefined,
+      masterUnits
+    ).docNumber;
+    const targetNumber = (issueNumberByReqId[req.id] ?? suggested).trim();
+    const res = issueNumberingRequest(req.id, targetNumber);
+    if (!res.ok) {
+      setNumberingActionError(res.error ?? 'Gagal menerbitkan nomor dokumen.');
+      return;
+    }
+    setIssueNumberByReqId((prev) => {
+      const next = { ...prev };
+      delete next[req.id];
+      return next;
+    });
+  };
+
+  const handleRejectRequestNumber = (req: NumberingRequest) => {
+    setNumberingActionError('');
+    const reason = (rejectReasonByReqId[req.id] ?? '').trim();
+    const res = rejectNumberingRequest(req.id, reason);
+    if (!res.ok) {
+      setNumberingActionError(res.error ?? 'Alasan penolakan wajib diisi.');
+      return;
+    }
+    setRejectingReqId(null);
+    setRejectReasonByReqId((prev) => {
+      const next = { ...prev };
+      delete next[req.id];
+      return next;
+    });
   };
 
   const handleSubmitSpoMigrasi = async (saveAsDraft: boolean) => {
@@ -556,6 +711,17 @@ export const DocumentInputTab: React.FC = () => {
     setFormError('');
     setMissingFields([]);
 
+    if (isLockedWaitingQrNumber) {
+      const msg = `Dokumen ${categoryLabel} wajib memiliki nomor resmi dari Departemen QR terlebih dahulu. Ajukan penomoran ke QR di atas sebelum menginput dokumen.`;
+      setFormError(msg);
+      addToast({
+        type: 'warning',
+        title: 'Menunggu penomoran dari QR',
+        description: msg,
+      });
+      return;
+    }
+
     const parsedTags = parseKeywordsInput(tagsText).map((t) => t.toLowerCase());
     if (saveAsDraft && parsedTags.length === 0) {
       setMissingFields([{ key: 'tags', label: 'Kata Kunci Pencarian', step: 'identitas' }]);
@@ -596,12 +762,20 @@ export const DocumentInputTab: React.FC = () => {
       ? buildTitleSyncedFileName(docDisplayTitle, rawPdfName, '.pdf')
       : undefined;
 
+    const effectiveSubmittedDocNumber = !requiresDocNumber
+      ? ''
+      : activeSelectedRequest?.issuedDocNumber
+      ? activeSelectedRequest.issuedDocNumber
+      : canEditDocNumber
+      ? manualDocNumber.trim() || autoPreview.docNumber
+      : PENDING_DOC_NUMBER_LABEL;
+
     if (!saveAsDraft) {
       const localCheck = validateDocumentForReview({
         category,
         title: rawTitle,
         unit: effectiveUnit,
-        docNumber: canEditDocNumber ? manualDocNumber.trim() || autoPreview.docNumber : PENDING_DOC_NUMBER_LABEL,
+        docNumber: effectiveSubmittedDocNumber,
         stage: 'draft',
         picInputName: picInputName.trim(),
         createdBy: '',
@@ -632,9 +806,7 @@ export const DocumentInputTab: React.FC = () => {
               category,
               title: rawTitle,
               unit: effectiveUnit,
-              docNumber: canEditDocNumber
-                ? manualDocNumber.trim() || autoPreview.docNumber
-                : PENDING_DOC_NUMBER_LABEL,
+              docNumber: effectiveSubmittedDocNumber,
               stage: 'draft',
               picInputName: picInputName.trim(),
               createdBy: currentUser.name,
@@ -677,7 +849,12 @@ export const DocumentInputTab: React.FC = () => {
         `${subcat ?? categoryLabel} Unit ${effectiveUnit} — Mayapada Hospital Kuningan`,
       additionalNotes: additionalNotes.trim() || undefined,
       tags: parsedTags,
-      manualDocNumber: canEditDocNumber ? manualDocNumber.trim() || undefined : undefined,
+      manualDocNumber: requiresDocNumber
+        ? canEditDocNumber
+          ? manualDocNumber.trim() || activeSelectedRequest?.issuedDocNumber || undefined
+          : undefined
+        : undefined,
+      numberingRequestId: requiresPreNumbering ? activeSelectedRequest?.id : undefined,
       documentDate: documentDate || today,
       effectiveDate: effectiveDate || documentDate || today,
       expiryDate: canEditExpiry ? expiryDate : '',
@@ -1355,35 +1532,382 @@ export const DocumentInputTab: React.FC = () => {
 
       {/* MODE C: NON-SPO FORM (Metadata Umum + Upload Word & Upload PDF side-by-side + Synced PDF Preview) */}
       {category !== 'SPO' && !(category === 'Kebijakan' && kebijakanInputMode === 'builder') && (
-        <section className="glass-panel p-5 sm:p-6 space-y-5">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
-            <div>
-              <h2 className="text-base font-bold text-slate-900">
-                Form Input {categoryLabel} · Unit {effectiveUnit}
-              </h2>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Lengkapi metadata singkat di bawah lalu unggah berkas Word, PDF, atau keduanya.
-                Pratinjau PDF otomatis menampilkan file PDF yang diunggah atau hasil konversi langsung dari Word.
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              <button
-                type="button"
-                disabled={downloadingTemplate}
-                onClick={() => void handleDownloadTemplate()}
-                className="inline-flex items-center gap-2 rounded-full border border-[#0065A4]/30 bg-[#0065A4]/10 px-4 py-2 text-xs font-semibold text-[#004E82] hover:bg-[#0065A4]/15 disabled:opacity-50 transition-colors whitespace-nowrap"
-              >
-                {downloadingTemplate ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
+        <div className="space-y-5">
+          {/* Point 7: Pengajuan Penomoran ke Departemen QR (Pedoman, Panduan, SK) */}
+          {requiresPreNumbering && (
+            <section className="glass-panel p-5 sm:p-6 space-y-4 border border-[#0065A4]/20">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100">
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-[#0065A4]/10 border border-[#0065A4]/20 px-2.5 py-0.5 text-[11px] font-bold text-[#004E82]">
+                      <Hash className="w-3.5 h-3.5" />
+                      <span>Pengajuan Penomoran</span>
+                    </span>
+                    {isLockedWaitingQrNumber && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-200 px-2.5 py-0.5 text-[11px] font-bold text-amber-800">
+                        <Clock className="w-3 h-3" />
+                        <span>Menunggu penomoran dari QR</span>
+                      </span>
+                    )}
+                    {activeSelectedRequest && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
+                        <CheckCircle2 className="w-3 h-3" />
+                        <span>Nomor Diterbitkan: {activeSelectedRequest.issuedDocNumber}</span>
+                      </span>
+                    )}
+                  </div>
+                  <h2 className="text-base font-bold text-slate-900">
+                    Pengajuan Penomoran ke Departemen QR — {categoryLabel}
+                  </h2>
+                  <p className="text-xs text-slate-600">
+                    Untuk <strong>Pedoman, Panduan, dan SK</strong>, ajukan penomoran ke Departemen QR
+                    terlebih dahulu. Setelah QR menerbitkan Nomor Dokumen resmi, klik{' '}
+                    <strong>Lanjut Input Dokumen</strong> agar nomor terpasang otomatis.
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowNumberingForm((prev) => !prev);
+                    setReqFormError('');
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#0065A4] to-[#0284C7] px-4 py-2 text-xs font-semibold text-white hover:from-[#004E82] hover:to-[#0065A4] shadow-sm transition-all whitespace-nowrap shrink-0"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>{showNumberingForm ? 'Tutup Form Pengajuan' : 'Ajukan Penomoran'}</span>
+                </button>
+              </div>
+
+              {showNumberingForm && (
+                <form
+                  onSubmit={handleSubmitNumberingRequestForm}
+                  className="rounded-2xl border border-[#0065A4]/20 bg-[#F0F6FC]/70 p-4 space-y-3"
+                >
+                  <p className="text-xs font-bold text-[#004E82]">
+                    Formulir Pengajuan Penomoran Resmi ke Departemen QR
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label htmlFor="num-req-cat" className="block text-[11px] font-semibold text-slate-700">
+                        Jenis Dokumen <span className="text-rose-600">*</span>
+                      </label>
+                      <select
+                        id="num-req-cat"
+                        value={reqCategory}
+                        onChange={(e) => setReqCategory(e.target.value as NumberingRequestCategory)}
+                        className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-900 focus:border-[#0065A4] focus:outline-none"
+                      >
+                        <option value="Pedoman">Pedoman</option>
+                        <option value="Panduan">Panduan</option>
+                        <option value="SK">SK Tim</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label htmlFor="num-req-unit" className="block text-[11px] font-semibold text-slate-700">
+                        Unit <span className="text-rose-600">*</span>
+                      </label>
+                      <select
+                        id="num-req-unit"
+                        value={reqUnit}
+                        onChange={(e) => setReqUnit(e.target.value as HospitalUnit)}
+                        className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-900 focus:border-[#0065A4] focus:outline-none"
+                      >
+                        {allowedUnits.map((u) => (
+                          <option key={u} value={u}>
+                            {u}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label htmlFor="num-req-title" className="block text-[11px] font-semibold text-slate-700">
+                        Judul Dokumen <span className="text-rose-600">*</span>
+                      </label>
+                      <input
+                        id="num-req-title"
+                        type="text"
+                        required
+                        value={reqTitle}
+                        onChange={(e) => setReqTitle(e.target.value)}
+                        placeholder={`Contoh: ${getDocumentCategoryLabel(reqCategory)} Pelayanan ${reqUnit}`}
+                        className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 focus:border-[#0065A4] focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label htmlFor="num-req-notes" className="block text-[11px] font-semibold text-slate-700">
+                      Keterangan Singkat <span className="text-slate-400 font-normal">(Opsional)</span>
+                    </label>
+                    <input
+                      id="num-req-notes"
+                      type="text"
+                      value={reqNotes}
+                      onChange={(e) => setReqNotes(e.target.value)}
+                      placeholder="Contoh: Dokumen baru tahun 2026 / Pembaruan pedoman pelayanan unit..."
+                      className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 focus:border-[#0065A4] focus:outline-none"
+                    />
+                  </div>
+                  {reqFormError && (
+                    <p className="text-xs font-semibold text-rose-700">{reqFormError}</p>
+                  )}
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowNumberingForm(false)}
+                      className="rounded-full border border-slate-200 bg-white px-4 py-1.5 text-xs font-semibold text-slate-700"
+                    >
+                      Batal
+                    </button>
+                    <button
+                      type="submit"
+                      className="inline-flex items-center gap-1.5 rounded-full bg-[#0065A4] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#004E82]"
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                      <span>Kirim Pengajuan Penomoran ke QR</span>
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {numberingActionError && (
+                <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-700">
+                  {numberingActionError}
+                </div>
+              )}
+
+              {/* Daftar Pengajuan Penomoran */}
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="font-bold text-slate-800">
+                    Daftar Pengajuan Penomoran {isAdminQr ? '(Seluruh Unit · Pedoman, Panduan & SK)' : `(${categoryLabel})`}
+                  </span>
+                  <span className="font-mono text-[11px] text-slate-500">
+                    {(isAdminQr ? visibleNumberingRequests : categoryNumberingRequests).length} pengajuan
+                  </span>
+                </div>
+
+                {(isAdminQr ? visibleNumberingRequests : categoryNumberingRequests).length === 0 ? (
+                  <div className="rounded-2xl border border-dashed border-slate-200 bg-slate-50/70 px-4 py-4 text-xs text-slate-500 text-center">
+                    Belum ada pengajuan penomoran untuk kategori ini. Klik{' '}
+                    <strong className="text-[#004E82]">Ajukan Penomoran</strong> di atas untuk
+                    meminta nomor resmi dari Departemen QR.
+                  </div>
                 ) : (
-                  <Download className="w-4 h-4" />
+                  <div className="space-y-2.5">
+                    {(isAdminQr ? visibleNumberingRequests : categoryNumberingRequests).map((req) => {
+                      const isSelected = activeSelectedRequest?.id === req.id;
+                      const suggestedNum = getNextDocumentNumber(
+                        documents,
+                        req.category,
+                        req.unit,
+                        new Date().getFullYear(),
+                        undefined,
+                        masterUnits
+                      ).docNumber;
+                      const statusBadge =
+                        req.status === 'diterbitkan'
+                          ? { label: 'Diterbitkan', cls: 'bg-emerald-50 text-emerald-800 border-emerald-200' }
+                          : req.status === 'ditolak'
+                          ? { label: 'Ditolak', cls: 'bg-rose-50 text-rose-800 border-rose-200' }
+                          : { label: 'Menunggu', cls: 'bg-amber-50 text-amber-800 border-amber-200' };
+
+                      return (
+                        <div
+                          key={req.id}
+                          className={`rounded-2xl border p-3.5 text-xs space-y-2 transition-colors ${
+                            isSelected
+                              ? 'border-emerald-400 bg-emerald-50/50'
+                              : 'border-slate-200 bg-white/90'
+                          }`}
+                        >
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <div className="min-w-0 space-y-0.5">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span
+                                  className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-bold ${statusBadge.cls}`}
+                                >
+                                  {statusBadge.label}
+                                </span>
+                                <span className="font-semibold text-[#0065A4]">
+                                  {getDocumentCategoryLabel(req.category)}
+                                </span>
+                                <span className="text-slate-400">·</span>
+                                <span className="font-medium text-slate-700">{req.unit}</span>
+                                <span className="text-slate-400">·</span>
+                                <span className="font-mono text-[11px] text-slate-500">
+                                  {formatWibDateTime(req.requestedAt)}
+                                </span>
+                              </div>
+                              <p className="font-bold text-slate-900">{req.title}</p>
+                              <p className="text-[11px] text-slate-500">
+                                Pengaju: <strong className="text-slate-700">{req.requestedByName}</strong>
+                                {req.notes ? ` · ${req.notes}` : ''}
+                              </p>
+                            </div>
+
+                            {/* Action Buttons */}
+                            <div className="flex flex-wrap items-center gap-2 shrink-0">
+                              {req.status === 'diterbitkan' && !req.usedDocumentId && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleSelectIssuedRequest(req)}
+                                  className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[11px] font-semibold transition-all ${
+                                    isSelected
+                                      ? 'bg-emerald-600 text-white'
+                                      : 'bg-[#0065A4] text-white hover:bg-[#004E82]'
+                                  }`}
+                                >
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                  <span>
+                                    {isSelected ? 'Sedang Digunakan' : 'Lanjut Input Dokumen'}
+                                  </span>
+                                </button>
+                              )}
+                              {req.status === 'diterbitkan' && req.usedDocumentId && (
+                                <span className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[10px] font-semibold text-slate-600">
+                                  Sudah Diinput
+                                </span>
+                              )}
+                            </div>
+                          </div>
+
+                          {req.status === 'diterbitkan' && req.issuedDocNumber && (
+                            <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-emerald-900">
+                              <span>
+                                Nomor Resmi QR:{' '}
+                                <strong className="font-mono text-xs">{req.issuedDocNumber}</strong>
+                              </span>
+                              <span className="text-emerald-700">
+                                Diterbitkan oleh {req.processedByName || 'Admin QR'} ·{' '}
+                                {formatWibDateTime(req.processedAt)}
+                              </span>
+                            </div>
+                          )}
+
+                          {req.status === 'ditolak' && (
+                            <div className="rounded-xl border border-rose-200 bg-rose-50/70 px-3 py-2 text-[11px] text-rose-900">
+                              <strong>Alasan Penolakan QR:</strong> {req.rejectionReason || '-'} (
+                              {req.processedByName || 'Admin QR'} · {formatWibDateTime(req.processedAt)})
+                            </div>
+                          )}
+
+                          {/* Admin QR Inline Issue / Reject Controls */}
+                          {isAdminQr && req.status === 'menunggu' && (
+                            <div className="pt-2 border-t border-slate-100 space-y-2">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <input
+                                  type="text"
+                                  value={issueNumberByReqId[req.id] ?? suggestedNum}
+                                  onChange={(e) =>
+                                    setIssueNumberByReqId((prev) => ({
+                                      ...prev,
+                                      [req.id]: e.target.value,
+                                    }))
+                                  }
+                                  placeholder={suggestedNum}
+                                  aria-label={`Nomor dokumen resmi untuk ${req.title}`}
+                                  className="flex-1 min-w-[200px] rounded-xl border border-slate-300 bg-white px-3 py-1.5 font-mono text-xs text-slate-900 focus:border-[#0065A4] focus:outline-none"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => handleIssueRequestNumber(req)}
+                                  className="inline-flex items-center gap-1 rounded-full bg-[#00A63E] px-3.5 py-1.5 text-[11px] font-semibold text-white hover:bg-[#008C34]"
+                                >
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                  <span>Terbitkan Nomor</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setRejectingReqId((prev) => (prev === req.id ? null : req.id))
+                                  }
+                                  className="inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-3 py-1.5 text-[11px] font-semibold text-rose-700 hover:bg-rose-100"
+                                >
+                                  <XCircle className="w-3.5 h-3.5" />
+                                  <span>Tolak</span>
+                                </button>
+                              </div>
+
+                              {rejectingReqId === req.id && (
+                                <div className="flex flex-wrap items-center gap-2 rounded-xl border border-rose-200 bg-rose-50/60 p-2.5">
+                                  <input
+                                    type="text"
+                                    value={rejectReasonByReqId[req.id] ?? ''}
+                                    onChange={(e) =>
+                                      setRejectReasonByReqId((prev) => ({
+                                        ...prev,
+                                        [req.id]: e.target.value,
+                                      }))
+                                    }
+                                    placeholder="Tuliskan alasan penolakan penomoran (wajib)..."
+                                    aria-label="Alasan penolakan penomoran"
+                                    className="flex-1 min-w-[200px] rounded-lg border border-rose-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-rose-400 focus:outline-none"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRejectRequestNumber(req)}
+                                    className="rounded-full bg-rose-600 px-3.5 py-1.5 text-[11px] font-semibold text-white hover:bg-rose-700"
+                                  >
+                                    Konfirmasi Tolak
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
                 )}
-                <span>
-                  Unduh Template {category === 'Pedoman' ? pedomanSubcategory : categoryLabel} (.docx)
-                </span>
-              </button>
+              </div>
+            </section>
+          )}
+
+          <section className="glass-panel p-5 sm:p-6 space-y-5">
+            {isLockedWaitingQrNumber && (
+              <div className="rounded-2xl border border-amber-300 bg-amber-50/90 px-4 py-3 flex items-start gap-2.5 text-xs text-amber-950">
+                <Lock className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                <div className="space-y-0.5">
+                  <p className="font-bold">Menunggu penomoran dari QR</p>
+                  <p className="text-amber-900">
+                    Form Input Dokumen untuk <strong>{categoryLabel}</strong> terkunci hingga Departemen QR
+                    menerbitkan Nomor Dokumen resmi. Ajukan penomoran di panel atas, lalu klik{' '}
+                    <strong>Lanjut Input Dokumen</strong> pada pengajuan yang berstatus{' '}
+                    <strong>Diterbitkan</strong>.
+                  </p>
+                </div>
+              </div>
+            )}
+
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  Form Input {categoryLabel} · Unit {effectiveUnit}
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Lengkapi metadata singkat di bawah lalu unggah berkas Word, PDF, atau keduanya.
+                  Pratinjau PDF otomatis menampilkan file PDF yang diunggah atau hasil konversi langsung dari Word.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={downloadingTemplate}
+                  onClick={() => void handleDownloadTemplate()}
+                  className="inline-flex items-center gap-2 rounded-full border border-[#0065A4]/30 bg-[#0065A4]/10 px-4 py-2 text-xs font-semibold text-[#004E82] hover:bg-[#0065A4]/15 disabled:opacity-50 transition-colors whitespace-nowrap"
+                >
+                  {downloadingTemplate ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Download className="w-4 h-4" />
+                  )}
+                  <span>
+                    Unduh Template {category === 'Pedoman' ? pedomanSubcategory : categoryLabel} (.docx)
+                  </span>
+                </button>
+              </div>
             </div>
-          </div>
 
           {/* Subkategori Pedoman & Jenis Pengajuan */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -1446,9 +1970,9 @@ export const DocumentInputTab: React.FC = () => {
             </div>
           </div>
 
-          {/* Nama/Judul & Nomor Dokumen Opsional */}
+          {/* Nama/Judul & Nomor Dokumen (Disembunyikan total untuk Program Kerja & Laporan Evaluasi) */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div className="sm:col-span-2">
+            <div className={requiresDocNumber ? 'sm:col-span-2' : 'sm:col-span-3'}>
               <label htmlFor="nonspo-title" className="block text-xs font-semibold text-slate-700">
                 Nama / Judul Dokumen <span className="text-rose-600">*</span>
               </label>
@@ -1470,39 +1994,54 @@ export const DocumentInputTab: React.FC = () => {
               />
             </div>
 
-            <div>
-              <label htmlFor="nonspo-number" className="block text-xs font-semibold text-slate-700">
-                Nomor Dokumen{' '}
+            {requiresDocNumber && (
+              <div>
+                <label htmlFor="nonspo-number" className="block text-xs font-semibold text-slate-700">
+                  Nomor Dokumen{' '}
+                  {canEditDocNumber ? (
+                    <span className="text-slate-400 font-normal">(Opsional · Admin QR)</span>
+                  ) : activeSelectedRequest?.issuedDocNumber ? (
+                    <span className="text-emerald-700 font-normal">(Diterbitkan QR · Terkunci)</span>
+                  ) : (
+                    <span className="text-slate-400 font-normal">(Khusus Admin QR)</span>
+                  )}
+                </label>
                 {canEditDocNumber ? (
-                  <span className="text-slate-400 font-normal">(Opsional · Admin QR)</span>
+                  <>
+                    <input
+                      id="nonspo-number"
+                      type="text"
+                      value={manualDocNumber}
+                      onChange={(e) => setManualDocNumber(e.target.value)}
+                      placeholder={autoPreview.docNumber}
+                      className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2 font-mono text-xs text-slate-900 focus:border-[#0065A4] focus:outline-none"
+                    />
+                    <p className="mt-1 text-[10px] text-slate-500">
+                      Kosongkan untuk nomor otomatis:{' '}
+                      <span className="font-mono font-semibold">{autoPreview.docNumber}</span>
+                    </p>
+                  </>
+                ) : activeSelectedRequest?.issuedDocNumber ? (
+                  <div className="mt-1.5 flex items-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50/75 px-3 py-2 text-xs text-emerald-900">
+                    <Lock className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                    <input
+                      id="nonspo-number"
+                      type="text"
+                      readOnly
+                      value={activeSelectedRequest.issuedDocNumber}
+                      className="w-full bg-transparent font-mono font-bold text-emerald-900 focus:outline-none cursor-not-allowed"
+                    />
+                  </div>
                 ) : (
-                  <span className="text-slate-400 font-normal">(Khusus Admin QR)</span>
+                  <div className="mt-1.5 flex items-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50/75 px-3 py-2 text-[11px] text-amber-900">
+                    <Lock className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+                    <span className="truncate font-mono font-semibold">
+                      {requiresPreNumbering ? 'Menunggu penomoran dari QR' : PENDING_DOC_NUMBER_LABEL}
+                    </span>
+                  </div>
                 )}
-              </label>
-              {canEditDocNumber ? (
-                <>
-                  <input
-                    id="nonspo-number"
-                    type="text"
-                    value={manualDocNumber}
-                    onChange={(e) => setManualDocNumber(e.target.value)}
-                    placeholder={autoPreview.docNumber}
-                    className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2 font-mono text-xs text-slate-900 focus:border-[#0065A4] focus:outline-none"
-                  />
-                  <p className="mt-1 text-[10px] text-slate-500">
-                    Kosongkan untuk nomor otomatis:{' '}
-                    <span className="font-mono font-semibold">{autoPreview.docNumber}</span>
-                  </p>
-                </>
-              ) : (
-                <div className="mt-1.5 flex items-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50/75 px-3 py-2 text-[11px] text-amber-900">
-                  <Lock className="w-3.5 h-3.5 text-amber-700 shrink-0" />
-                  <span className="truncate font-mono font-semibold">
-                    {PENDING_DOC_NUMBER_LABEL}
-                  </span>
-                </div>
-              )}
-            </div>
+              </div>
+            )}
           </div>
 
           {/* Tanggal Dokumen, Tanggal Efektif, Tanggal Kadaluarsa (Admin QR only), PIC */}
@@ -1875,7 +2414,7 @@ export const DocumentInputTab: React.FC = () => {
           <div className="flex flex-wrap items-center justify-end gap-3 pt-2">
             <button
               type="button"
-              disabled={submittingUpload}
+              disabled={submittingUpload || isLockedWaitingQrNumber}
               onClick={() => void handleSubmitNonSpo(true)}
               className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
             >
@@ -1884,7 +2423,7 @@ export const DocumentInputTab: React.FC = () => {
             </button>
             <button
               type="button"
-              disabled={submittingUpload}
+              disabled={submittingUpload || isLockedWaitingQrNumber}
               onClick={() => void handleSubmitNonSpo(false)}
               className="btn-shimmer inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-[#0065A4] to-[#00A63E] px-6 py-2.5 text-sm font-semibold text-white hover:opacity-95 shadow-[0_10px_24px_rgba(0,101,164,0.28)] transition-all whitespace-nowrap disabled:opacity-50"
             >
@@ -1898,7 +2437,8 @@ export const DocumentInputTab: React.FC = () => {
               </span>
             </button>
           </div>
-        </section>
+          </section>
+        </div>
       )}
     </div>
   );

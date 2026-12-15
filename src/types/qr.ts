@@ -426,6 +426,8 @@ export interface HospitalDocument {
   // Canonical document numbering & preview cache-busting version
   docNumberUpdatedAt?: string;
   pdfSyncVersion?: number;
+  /** Linked QR pre-numbering request ID for Pedoman, Panduan, and SK */
+  numberingRequestId?: string;
 
   // Structured SPO & Kebijakan Data (when created via Direct Form Builder)
   spoData?: SpoDocumentData;
@@ -668,6 +670,28 @@ export interface ToastMessage {
 export type NotificationCategory = 'expiry' | 'approval' | 'workflow';
 export type NotificationSeverity = 'critical' | 'warning' | 'info';
 
+export type NumberingRequestCategory = 'Pedoman' | 'Panduan' | 'SK';
+export type NumberingRequestStatus = 'menunggu' | 'diterbitkan' | 'ditolak';
+
+export interface NumberingRequest {
+  id: string;
+  category: NumberingRequestCategory;
+  title: string;
+  unit: HospitalUnit;
+  notes: string;
+  status: NumberingRequestStatus;
+  issuedDocNumber?: string;
+  rejectionReason?: string;
+  requestedByUserId: string;
+  requestedByName: string;
+  requestedByRole: UserRole;
+  requestedAt: string;
+  processedByUserId?: string;
+  processedByName?: string;
+  processedAt?: string;
+  usedDocumentId?: string;
+}
+
 export type WorkflowEventType =
   | 'submitted_to_approver'
   | 'submitted_to_kadep'
@@ -681,7 +705,11 @@ export type WorkflowEventType =
   | 'signed_uploaded'
   | 'cc_completed'
   | 'uman_recorded'
-  | 'document_released';
+  | 'document_released'
+  | 'doc_number_issued'
+  | 'numbering_requested'
+  | 'numbering_issued'
+  | 'numbering_rejected';
 
 export interface WorkflowEventNotification {
   id: string;
@@ -689,14 +717,21 @@ export interface WorkflowEventNotification {
   docId: string;
   docNumber: string;
   docTitle: string;
+  docCategory?: DocumentCategory;
   unit: HospitalUnit;
   badgeLabel: string;
   title: string;
   description: string;
+  noteSummary?: string;
   severity: NotificationSeverity;
-  createdAt: string; // YYYY-MM-DD HH:mm
+  createdAt: string; // ISO UTC (rendered in WIB)
+  actorId?: string;
   actorName: string;
-  targetAction: 'approval_queue' | 'document_detail' | 'timesheets';
+  targetAction: 'approval_queue' | 'document_detail' | 'timesheets' | 'numbering_requests';
+  /** Explicit recipients to prevent missed or cross-leaked notifications */
+  recipientRoles?: UserRole[];
+  recipientUserIds?: string[];
+  numberingRequestId?: string;
 }
 
 export interface ReleaseMilestoneItem {
@@ -721,8 +756,9 @@ export interface PortalNotification {
   description: string;
   deadlineDate: string;
   daysRemaining: number;
-  targetAction: 'approval_queue' | 'document_detail' | 'timesheets';
+  targetAction: 'approval_queue' | 'document_detail' | 'timesheets' | 'numbering_requests';
   eventType?: WorkflowEventType;
   createdAt?: string;
   isEventLog?: boolean;
+  numberingRequestId?: string;
 }

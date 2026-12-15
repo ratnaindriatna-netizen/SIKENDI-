@@ -11,6 +11,7 @@ import {
   FileText,
   History,
   Loader2,
+  Lock,
   MessageSquare,
   Pencil,
   Plus,
@@ -32,8 +33,11 @@ import type {
 import {
   analyzeDocumentHealth,
   buildTitleSyncedFileName,
+  canDownloadDocument,
   canEditDocumentContent,
   canViewControlCopyAnalytics,
+  categoryRequiresDocNumber,
+  formatDisplayDocNumber,
   getDocumentCategoryLabel,
   getDocumentWorkflowPolicy,
   getReleaseMilestones,
@@ -42,6 +46,7 @@ import {
   isOfficialRevisionDocNumber,
   MANUAL_SIGNATURE_STATUS_LABELS,
   resolveCanonicalDocNumber,
+  VIEW_ONLY_OTHER_UNIT_LABEL,
 } from '../../utils/documentLogic';
 import {
   generateSpoDocxBlob,
@@ -58,7 +63,6 @@ import {
   loadOfficialUcAsset,
   processOfficialCcForDocument,
 } from '../../utils/ccStampService';
-import { ControlledDocumentQrCard } from '../ControlledDocumentQrCard';
 import { EmbeddedPdfViewer } from './EmbeddedPdfViewer';
 import { formatWibDateOnly, formatWibDateTime } from '../../utils/wibTime';
 import {
@@ -202,6 +206,9 @@ export const DocumentDetailModal: React.FC<DocumentDetailModalProps> = ({
   const canSeeControlCopy =
     currentUser && docRequiresCc ? canViewControlCopyAnalytics(currentUser) : false;
   const canEditThisDoc = currentUser && doc ? canEditDocumentContent(currentUser, doc) : false;
+  const allowDownload = doc ? canDownloadDocument(currentUser, doc) : false;
+  const hasDocNumber = doc ? categoryRequiresDocNumber(doc.category) : true;
+  const displayDocNumber = doc ? formatDisplayDocNumber(doc) : '';
 
   const analytics = useMemo(() => {
     if (!doc) return { uniqueViewers: 0, downloads: 0, viewersList: [] as string[] };
@@ -252,6 +259,14 @@ export const DocumentDetailModal: React.FC<DocumentDetailModalProps> = ({
     fileName: string,
     mime: string
   ) => {
+    if (!allowDownload) {
+      addToast({
+        type: 'warning',
+        title: VIEW_ONLY_OTHER_UNIT_LABEL,
+        description: 'Anda hanya dapat melihat pratinjau untuk dokumen di luar cakupan Anda.',
+      });
+      return;
+    }
     recordDocumentAccess(doc.id, 'download');
     const resolved = inlineVal || (await resolveDocBinary(doc.id, slot));
     if (resolved) {
@@ -272,6 +287,14 @@ export const DocumentDetailModal: React.FC<DocumentDetailModalProps> = ({
   };
 
   const handleDownloadWord = async () => {
+    if (!allowDownload) {
+      addToast({
+        type: 'warning',
+        title: VIEW_ONLY_OTHER_UNIT_LABEL,
+        description: 'Anda hanya dapat melihat pratinjau untuk dokumen di luar cakupan Anda.',
+      });
+      return;
+    }
     recordDocumentAccess(doc.id, 'download');
     const fileName = buildTitleSyncedFileName(
       doc.title,
@@ -330,6 +353,14 @@ export const DocumentDetailModal: React.FC<DocumentDetailModalProps> = ({
   };
 
   const handleDownloadPdf = async () => {
+    if (!allowDownload) {
+      addToast({
+        type: 'warning',
+        title: VIEW_ONLY_OTHER_UNIT_LABEL,
+        description: 'Anda hanya dapat melihat pratinjau untuk dokumen di luar cakupan Anda.',
+      });
+      return;
+    }
     const fileName = buildTitleSyncedFileName(
       doc.title,
       (policy.requiresControlCopy ? doc.postCcPdfFileName : undefined) ||
@@ -421,6 +452,14 @@ export const DocumentDetailModal: React.FC<DocumentDetailModalProps> = ({
   };
 
   const handleDownloadUc = async () => {
+    if (!allowDownload) {
+      addToast({
+        type: 'warning',
+        title: VIEW_ONLY_OTHER_UNIT_LABEL,
+        description: 'Anda hanya dapat melihat pratinjau untuk dokumen di luar cakupan Anda.',
+      });
+      return;
+    }
     setDownloadingUc(true);
     try {
       await downloadUncontrolledCopyPdf(doc.id);
@@ -508,6 +547,14 @@ export const DocumentDetailModal: React.FC<DocumentDetailModalProps> = ({
     fileName: string,
     mime: string
   ) => {
+    if (!allowDownload) {
+      addToast({
+        type: 'warning',
+        title: VIEW_ONLY_OTHER_UNIT_LABEL,
+        description: 'Anda hanya dapat melihat pratinjau untuk dokumen di luar cakupan Anda.',
+      });
+      return;
+    }
     if (!vaultKey) return;
     const dataUrl = await resolveVaultBinaryByKey(vaultKey);
     if (!dataUrl) {
@@ -553,9 +600,13 @@ export const DocumentDetailModal: React.FC<DocumentDetailModalProps> = ({
         <div className="px-4 sm:px-6 py-3.5 sm:py-4 border-b border-white/80 flex items-start justify-between gap-3 sm:gap-4 bg-white/55">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-              <span className="font-mono font-bold text-[#0065A4]">{doc.docNumber}</span>
-              <span aria-hidden="true">·</span>
-              <span>{doc.category}</span>
+              {displayDocNumber && (
+                <>
+                  <span className="font-mono font-bold text-[#0065A4]">{displayDocNumber}</span>
+                  <span aria-hidden="true">·</span>
+                </>
+              )}
+              <span>{getDocumentCategoryLabel(doc.category)}</span>
               <span aria-hidden="true">·</span>
               <span>Unit {doc.unit}</span>
               <span aria-hidden="true">·</span>
@@ -698,7 +749,7 @@ export const DocumentDetailModal: React.FC<DocumentDetailModalProps> = ({
                       <span>Edit Info</span>
                     </button>
                   )}
-                  {isAdminQr && !editingQrMeta && (
+                  {isAdminQr && hasDocNumber && !editingQrMeta && (
                     <button
                       type="button"
                       onClick={() => {
@@ -719,47 +770,56 @@ export const DocumentDetailModal: React.FC<DocumentDetailModalProps> = ({
                     <FileSearch className="w-3.5 h-3.5" />
                     <span>Pratinjau PDF</span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={handleDownloadWord}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:border-[#0065A4]/40 hover:text-[#0065A4] transition-all whitespace-nowrap"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    <span>Unduh Word</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleDownloadPdf}
-                    className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#0065A4] to-[#0284C7] px-4 py-1.5 text-xs font-semibold text-white hover:from-[#004E82] hover:to-[#0065A4] shadow-sm transition-all whitespace-nowrap"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    <span>Unduh PDF</span>
-                  </button>
-                  {isAdminQr && policy.requiresControlCopy && (
-                    <button
-                      type="button"
-                      disabled={downloadingUc}
-                      onClick={() => void handleDownloadUc()}
-                      className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:border-[#0065A4] hover:text-[#0065A4] disabled:opacity-50 transition-all whitespace-nowrap"
-                    >
-                      {downloadingUc ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      ) : (
-                        <Stamp className="w-3.5 h-3.5 text-[#0065A4]" />
+                  {allowDownload ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={handleDownloadWord}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:border-[#0065A4]/40 hover:text-[#0065A4] transition-all whitespace-nowrap"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>Unduh Word</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleDownloadPdf}
+                        className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#0065A4] to-[#0284C7] px-4 py-1.5 text-xs font-semibold text-white hover:from-[#004E82] hover:to-[#0065A4] shadow-sm transition-all whitespace-nowrap"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>Unduh PDF</span>
+                      </button>
+                      {isAdminQr && policy.requiresControlCopy && (
+                        <button
+                          type="button"
+                          disabled={downloadingUc}
+                          onClick={() => void handleDownloadUc()}
+                          className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:border-[#0065A4] hover:text-[#0065A4] disabled:opacity-50 transition-all whitespace-nowrap"
+                        >
+                          {downloadingUc ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Stamp className="w-3.5 h-3.5 text-[#0065A4]" />
+                          )}
+                          <span>Uncontrolled Copy</span>
+                        </button>
                       )}
-                      <span>Uncontrolled Copy</span>
-                    </button>
-                  )}
-                  {doc.externalLink && (
-                    <a
-                      href={doc.externalLink}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white/80 px-3.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-white whitespace-nowrap"
-                    >
-                      <ExternalLink className="w-3.5 h-3.5" />
-                      <span>Drive</span>
-                    </a>
+                      {doc.externalLink && (
+                        <a
+                          href={doc.externalLink}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white/80 px-3.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-white whitespace-nowrap"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                          <span>Drive</span>
+                        </a>
+                      )}
+                    </>
+                  ) : (
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-800 whitespace-nowrap">
+                      <Lock className="w-3.5 h-3.5 shrink-0" />
+                      <span>{VIEW_ONLY_OTHER_UNIT_LABEL}</span>
+                    </span>
                   )}
                 </div>
               </div>
@@ -814,7 +874,7 @@ export const DocumentDetailModal: React.FC<DocumentDetailModalProps> = ({
                       {formatWibDateTime(doc.signedUploadedAt || doc.signedPackageUploadedAt || '')}
                     </p>
                   </div>
-                  {doc.signedDriveFileUrl && (
+                  {allowDownload && doc.signedDriveFileUrl && (
                     <a
                       href={doc.signedDriveFileUrl}
                       target="_blank"
@@ -829,7 +889,7 @@ export const DocumentDetailModal: React.FC<DocumentDetailModalProps> = ({
               )}
 
               {/* Revisi 2 & 3: Admin QR Official SPO Numbering, Revision Number & Revision History Editor */}
-              {isAdminQr && editingQrMeta && (
+              {isAdminQr && hasDocNumber && editingQrMeta && (
                 <form
                   onSubmit={(e) => void handleSaveQrMeta(e)}
                   className="rounded-2xl border border-indigo-200 bg-indigo-50/60 p-4 space-y-3"
@@ -1608,8 +1668,6 @@ export const DocumentDetailModal: React.FC<DocumentDetailModalProps> = ({
                 </div>
               )}
 
-              {/* KEEP Official Controlled Document Portal Access URL QR Code */}
-              <ControlledDocumentQrCard document={doc} />
             </>
           )}
 
@@ -1740,7 +1798,7 @@ export const DocumentDetailModal: React.FC<DocumentDetailModalProps> = ({
                         <p className="font-mono text-[11px] text-slate-600">
                           Word: {rev.wordFileName || '-'} · PDF: {rev.pdfFileName || '-'}
                         </p>
-                        {(rev.wordVaultKey || rev.pdfVaultKey) && (
+                        {allowDownload && (rev.wordVaultKey || rev.pdfVaultKey) && (
                           <div className="flex flex-wrap items-center gap-2 pt-1">
                             {rev.wordVaultKey && rev.wordFileName && (
                               <button

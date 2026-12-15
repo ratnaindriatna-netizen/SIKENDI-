@@ -1,4 +1,4 @@
-import type { HospitalDocument, UnitMasterEntry } from '../types/qr.ts';
+import type { HospitalDocument, HospitalUnit, UnitMasterEntry } from '../types/qr.ts';
 
 export interface OfficialPokjaDefinition {
   code: string;
@@ -328,3 +328,218 @@ export function resolveUnitCode(
     .slice(0, 5);
   return fallback || 'UNIT';
 }
+
+export interface FilesDivisionUnitSlot {
+  /** Unique React key across sections (e.g. 'Medical::OPD' vs 'Nursing::OPD') */
+  slotKey: string;
+  /** Clean display label without the word "Unit" */
+  displayName: string;
+  /** Primary canonical unit name stored in documents */
+  primaryUnit: HospitalUnit;
+  /** All canonical/legacy unit names mapped into this folder slot so zero documents are lost */
+  matchUnits: HospitalUnit[];
+}
+
+export interface FilesDivisionSection {
+  id: 'Medical' | 'Ancillary' | 'Nursing' | 'Komite' | 'Management' | 'Lainnya';
+  title: string;
+  subtitle: string;
+  slots: FilesDivisionUnitSlot[];
+}
+
+/**
+ * Strips any leading "Unit " prefix from unit display labels (Files Per Unit rule)
+ * without altering underlying document data or document codes.
+ */
+export function stripUnitWordPrefix(name: string): string {
+  return name.replace(/^\s*unit\s+/i, '').trim() || name.trim();
+}
+
+interface RawDivisionUnitDef {
+  displayName: string;
+  primaryUnit: HospitalUnit;
+  matchUnits: HospitalUnit[];
+}
+
+const CORE_FILES_DIVISIONS: Array<{
+  id: 'Medical' | 'Ancillary' | 'Nursing' | 'Komite' | 'Management';
+  title: string;
+  subtitle: string;
+  units: RawDivisionUnitDef[];
+}> = [
+  {
+    id: 'Medical',
+    title: 'Medical',
+    subtitle: 'Pelayanan Medis',
+    units: [
+      { displayName: 'IPD', primaryUnit: 'IPD', matchUnits: ['IPD', 'Medis'] },
+      { displayName: 'OPD', primaryUnit: 'OPD', matchUnits: ['OPD'] },
+      { displayName: 'CRITICAL', primaryUnit: 'CRITICAL', matchUnits: ['CRITICAL'] },
+      { displayName: 'MCU', primaryUnit: 'MCU', matchUnits: ['MCU'] },
+    ],
+  },
+  {
+    id: 'Ancillary',
+    title: 'Ancillary',
+    subtitle: 'Penunjang Medis',
+    units: [
+      { displayName: 'Farmasi', primaryUnit: 'Farmasi', matchUnits: ['Farmasi'] },
+      { displayName: 'Laboratorium', primaryUnit: 'Laboratorium', matchUnits: ['Laboratorium'] },
+      { displayName: 'Radiologi', primaryUnit: 'Radiologi', matchUnits: ['Radiologi'] },
+      {
+        displayName: 'Fisioterapi',
+        primaryUnit: 'Rehabilitasi Medik',
+        matchUnits: ['Fisioterapi', 'Rehabilitasi Medik'],
+      },
+      {
+        displayName: 'Gizi',
+        primaryUnit: 'Nutrition & Dietetic',
+        matchUnits: ['Gizi', 'Nutrition & Dietetic'],
+      },
+      { displayName: 'Rekam Medis', primaryUnit: 'Rekam Medis', matchUnits: ['Rekam Medis'] },
+    ],
+  },
+  {
+    id: 'Nursing',
+    title: 'Nursing',
+    subtitle: 'Keperawatan',
+    units: [
+      { displayName: 'IPD 5', primaryUnit: 'IPD 5', matchUnits: ['IPD 5'] },
+      { displayName: 'IPD 7', primaryUnit: 'IPD 7', matchUnits: ['IPD 7'] },
+      { displayName: 'IPD 8', primaryUnit: 'IPD 8', matchUnits: ['IPD 8'] },
+      { displayName: 'LDR', primaryUnit: 'LDR', matchUnits: ['LDR'] },
+      {
+        displayName: 'Intensive',
+        primaryUnit: 'Intensif',
+        matchUnits: ['Intensive', 'Intensif', 'ICU'],
+      },
+      { displayName: 'Cathlab', primaryUnit: 'Cathlab', matchUnits: ['Cathlab'] },
+      { displayName: 'OPD', primaryUnit: 'OPD', matchUnits: ['OPD'] },
+      { displayName: 'IGD', primaryUnit: 'IGD', matchUnits: ['IGD'] },
+      { displayName: 'OT', primaryUnit: 'OT', matchUnits: ['OT'] },
+      { displayName: 'HD', primaryUnit: 'Hemodialisis', matchUnits: ['HD', 'Hemodialisis'] },
+      { displayName: 'CSSD', primaryUnit: 'CSSD', matchUnits: ['CSSD'] },
+      {
+        displayName: 'MMCK',
+        primaryUnit: 'MMCK',
+        matchUnits: ['MMCK', 'Nursing Quality', 'Keperawatan'],
+      },
+    ],
+  },
+  {
+    id: 'Komite',
+    title: 'Komite',
+    subtitle: 'Komite & Tim Mutu',
+    units: [
+      { displayName: 'PPI (Tim)', primaryUnit: 'PPI', matchUnits: ['PPI', 'PPI (Tim)'] },
+      { displayName: 'PPRA', primaryUnit: 'PPRA', matchUnits: ['PPRA'] },
+      { displayName: 'QRM (Tim)', primaryUnit: 'QR', matchUnits: ['QR', 'QRM', 'QRM (Tim)'] },
+      { displayName: 'Komkep', primaryUnit: 'Komkep', matchUnits: ['Komkep'] },
+      { displayName: 'KTKL', primaryUnit: 'KTKL', matchUnits: ['KTKL'] },
+      { displayName: 'Komite Etik', primaryUnit: 'Komite Etik', matchUnits: ['Komite Etik'] },
+      { displayName: 'Medik', primaryUnit: 'Medik', matchUnits: ['Medik'] },
+    ],
+  },
+  {
+    id: 'Management',
+    title: 'Management',
+    subtitle: 'Manajemen & Operasional',
+    units: [
+      {
+        displayName: 'Business Office',
+        primaryUnit: 'Business Office',
+        matchUnits: ['Business Office'],
+      },
+      { displayName: 'Finance', primaryUnit: 'Finance', matchUnits: ['Finance'] },
+      { displayName: 'Purchasing', primaryUnit: 'Purchasing', matchUnits: ['Purchasing'] },
+      { displayName: 'Commercial', primaryUnit: 'Commercial', matchUnits: ['Commercial'] },
+      { displayName: 'Human Capital', primaryUnit: 'HC', matchUnits: ['HC', 'Human Capital'] },
+      {
+        displayName: 'Public Relation',
+        primaryUnit: 'Patient Relation',
+        matchUnits: ['Public Relation', 'Patient Relation'],
+      },
+      { displayName: 'Legal', primaryUnit: 'Legal', matchUnits: ['Legal'] },
+      {
+        displayName: 'FMSGA',
+        primaryUnit: 'FMS & GA',
+        matchUnits: ['FMSGA', 'FMS & GA', 'FMS/GA'],
+      },
+      { displayName: 'IT', primaryUnit: 'IT', matchUnits: ['IT'] },
+      { displayName: 'CRU', primaryUnit: 'CRU', matchUnits: ['CRU'] },
+    ],
+  },
+];
+
+/**
+ * Resolves the clean Files (Per Unit) display label (without "Unit" prefix)
+ * for any canonical unit name.
+ */
+export function getFilesUnitDisplayName(unit: HospitalUnit): string {
+  const lower = unit.trim().toLowerCase();
+  for (const div of CORE_FILES_DIVISIONS) {
+    for (const u of div.units) {
+      if (u.matchUnits.some((m) => m.toLowerCase() === lower)) {
+        return u.displayName;
+      }
+    }
+  }
+  return stripUnitWordPrefix(unit);
+}
+
+/**
+ * Builds the 5-division folder sections (Medical, Ancillary, Nursing, Komite, Management)
+ * matching MHKN's official organizational table, while keeping any custom/legacy units
+ * that hold documents visible so zero existing documents are hidden or lost.
+ */
+export function buildFilesDivisionSections(
+  extraUnitsWithDocs: HospitalUnit[] = []
+): FilesDivisionSection[] {
+  const mappedLower = new Set<string>();
+  const sections: FilesDivisionSection[] = CORE_FILES_DIVISIONS.map((div) => {
+    const slots: FilesDivisionUnitSlot[] = div.units.map((u) => {
+      u.matchUnits.forEach((m) => mappedLower.add(m.toLowerCase()));
+      return {
+        slotKey: `${div.id}::${u.displayName}`,
+        displayName: u.displayName,
+        primaryUnit: u.primaryUnit,
+        matchUnits: u.matchUnits,
+      };
+    });
+    return {
+      id: div.id,
+      title: div.title,
+      subtitle: div.subtitle,
+      slots,
+    };
+  });
+
+  const unmatched: FilesDivisionUnitSlot[] = [];
+  const seenUnmatched = new Set<string>();
+  for (const rawUnit of extraUnitsWithDocs) {
+    const clean = rawUnit.trim();
+    if (!clean) continue;
+    const lower = clean.toLowerCase();
+    if (mappedLower.has(lower) || seenUnmatched.has(lower)) continue;
+    seenUnmatched.add(lower);
+    const displayName = stripUnitWordPrefix(clean);
+    unmatched.push({
+      slotKey: `Lainnya::${displayName}`,
+      displayName,
+      primaryUnit: clean,
+      matchUnits: [clean],
+    });
+  }
+
+  if (unmatched.length > 0) {
+    sections.push({
+      id: 'Lainnya',
+      title: 'Bagian Lainnya',
+      subtitle: 'Bagian Tambahan',
+      slots: unmatched,
+    });
+  }
+
+  return sections;
+}
+

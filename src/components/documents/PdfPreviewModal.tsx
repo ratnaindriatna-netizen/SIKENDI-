@@ -7,6 +7,7 @@ import {
   FileText,
   FileWarning,
   Loader2,
+  Lock,
   Stamp,
   X,
   ZoomIn,
@@ -20,10 +21,12 @@ import type { HospitalDocument } from '../../types/qr';
 import { base64ToUint8Array } from '../../utils/ccStampService';
 import {
   buildTitleSyncedFileName,
+  canDownloadDocument,
+  formatDisplayDocNumber,
   getDocumentWorkflowPolicy,
   getSyncedKebijakanData,
   getSyncedSpoData,
-  resolveCanonicalDocNumber,
+  VIEW_ONLY_OTHER_UNIT_LABEL,
 } from '../../utils/documentLogic';
 import { generateSpoPdfDataUri } from '../../utils/spoGenerator';
 import { generateKebijakanPdfDataUri } from '../../utils/kebijakanGenerator';
@@ -276,6 +279,9 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
 
   if (!doc || typeof window === 'undefined') return null;
 
+  const allowDownload = canDownloadDocument(currentUser, doc);
+  const displayDocNumber = formatDisplayDocNumber(doc);
+
   const syncedPdfName = buildTitleSyncedFileName(
     doc.title,
     doc.postCcPdfFileName || doc.signedPdfFileName || doc.pdfFileName,
@@ -283,6 +289,14 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
   );
 
   const handleDownloadPdf = () => {
+    if (!allowDownload) {
+      addToast({
+        type: 'warning',
+        title: VIEW_ONLY_OTHER_UNIT_LABEL,
+        description: 'Anda hanya dapat melihat pratinjau untuk dokumen di luar cakupan Anda.',
+      });
+      return;
+    }
     const bytes = pdfBytesRef.current;
     if (!bytes) {
       addToast({
@@ -313,6 +327,14 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
   };
 
   const handleDownloadUc = async () => {
+    if (!allowDownload) {
+      addToast({
+        type: 'warning',
+        title: VIEW_ONLY_OTHER_UNIT_LABEL,
+        description: 'Anda hanya dapat melihat pratinjau untuk dokumen di luar cakupan Anda.',
+      });
+      return;
+    }
     setDownloadingUc(true);
     try {
       await downloadUncontrolledCopyPdf(doc.id);
@@ -356,7 +378,8 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
                 Pratinjau Dokumen — {doc.title}
               </h2>
               <p className="text-xs text-sky-100/95 font-mono truncate">
-                {resolveCanonicalDocNumber(doc)} · {doc.version} · Unit {doc.unit} · {syncedPdfName}
+                {displayDocNumber ? `${displayDocNumber} · ` : ''}
+                {doc.version} · Unit {doc.unit} · {syncedPdfName}
               </p>
             </div>
           </div>
@@ -428,31 +451,40 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
 
             <span className="h-4 w-px bg-slate-300 mx-1 hidden sm:inline" aria-hidden="true" />
 
-            {isAdminQr && policy?.requiresControlCopy && (
-              <button
-                type="button"
-                disabled={downloadingUc || !hasPdf}
-                onClick={() => void handleDownloadUc()}
-                className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:border-[#0065A4] hover:text-[#0065A4] disabled:opacity-50 transition-all whitespace-nowrap"
-              >
-                {downloadingUc ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <Stamp className="w-3.5 h-3.5 text-[#0065A4]" />
+            {allowDownload ? (
+              <>
+                {isAdminQr && policy?.requiresControlCopy && (
+                  <button
+                    type="button"
+                    disabled={downloadingUc || !hasPdf}
+                    onClick={() => void handleDownloadUc()}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:border-[#0065A4] hover:text-[#0065A4] disabled:opacity-50 transition-all whitespace-nowrap"
+                  >
+                    {downloadingUc ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Stamp className="w-3.5 h-3.5 text-[#0065A4]" />
+                    )}
+                    <span>Uncontrolled Copy</span>
+                  </button>
                 )}
-                <span>Uncontrolled Copy</span>
-              </button>
-            )}
 
-            <button
-              type="button"
-              disabled={!hasPdf}
-              onClick={handleDownloadPdf}
-              className="btn-shimmer inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#0065A4] to-[#0284C7] px-3.5 sm:px-4 py-1.5 text-xs font-semibold text-white hover:from-[#004E82] hover:to-[#0065A4] disabled:opacity-45 shadow-md shadow-[#0065A4]/25 transition-all whitespace-nowrap"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>Unduh PDF</span>
-            </button>
+                <button
+                  type="button"
+                  disabled={!hasPdf}
+                  onClick={handleDownloadPdf}
+                  className="btn-shimmer inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#0065A4] to-[#0284C7] px-3.5 sm:px-4 py-1.5 text-xs font-semibold text-white hover:from-[#004E82] hover:to-[#0065A4] disabled:opacity-45 shadow-md shadow-[#0065A4]/25 transition-all whitespace-nowrap"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Unduh PDF</span>
+                </button>
+              </>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-800 whitespace-nowrap">
+                <Lock className="w-3.5 h-3.5 shrink-0" />
+                <span>{VIEW_ONLY_OTHER_UNIT_LABEL}</span>
+              </span>
+            )}
           </div>
         </div>
 
@@ -488,7 +520,12 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
               ariaLabel="Pratinjau halaman PDF"
               hintLabel="Geser kanan/kiri atau atur zoom untuk melihat seluruh halaman PDF"
             >
-              <div className="mx-auto w-fit shadow-xl border border-white/90 rounded-2xl overflow-hidden bg-white">
+              <div
+                onContextMenu={(e) => {
+                  if (!allowDownload) e.preventDefault();
+                }}
+                className="mx-auto w-fit shadow-xl border border-white/90 rounded-2xl overflow-hidden bg-white select-none"
+              >
                 <canvas
                   ref={canvasRef}
                   data-testid="pdf-preview-canvas"

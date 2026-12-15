@@ -138,6 +138,10 @@
           "minLength": 1,
           "maxLength": 80
         },
+        "managedUnits": {
+          "type": "array",
+          "description": "Bounded list of units supervised by Kadep/Kadiv (max 40)."
+        },
         "active": {
           "type": "boolean"
         },
@@ -210,7 +214,7 @@
         },
         "docNumber": {
           "type": "string",
-          "minLength": 1,
+          "minLength": 0,
           "maxLength": 120
         },
         "sequenceNumber": {
@@ -300,6 +304,10 @@
           "type": "string",
           "maxLength": 240
         },
+        "numberingRequestId": {
+          "type": "string",
+          "maxLength": 120
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -333,6 +341,233 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "PortalNotification": {
+      "title": "PortalNotification",
+      "description": "Immutable workflow & numbering notification event synchronized across sessions in real time.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "eventType": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "docId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "docNumber": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "docTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "docCategory": {
+          "type": "string",
+          "enum": ["Kebijakan", "Pedoman", "Panduan", "SPO", "SK", "Program Kerja", "Laporan Evaluasi"]
+        },
+        "unit": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "actorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "actorId": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "badgeLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "noteSummary": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "severity": {
+          "type": "string",
+          "enum": ["info", "warning", "critical"]
+        },
+        "targetAction": {
+          "type": "string",
+          "enum": ["approval_queue", "document_detail", "numbering_requests"]
+        },
+        "createdAtIso": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 48
+        },
+        "recipientRoles": {
+          "type": "array",
+          "description": "Optional target roles (max 10)."
+        },
+        "recipientUserIds": {
+          "type": "array",
+          "description": "Optional target user IDs (max 20)."
+        },
+        "numberingRequestId": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "eventType",
+        "docId",
+        "docNumber",
+        "docTitle",
+        "unit",
+        "actorName",
+        "badgeLabel",
+        "title",
+        "description",
+        "severity",
+        "targetAction",
+        "createdAtIso",
+        "ownerUid",
+        "createdAt"
+      ]
+    },
+    "NumberingRequest": {
+      "title": "NumberingRequest",
+      "description": "Pre-numbering request to Admin QR required before uploading Pedoman, Panduan, or SK documents.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "category": {
+          "type": "string",
+          "enum": ["Pedoman", "Panduan", "SK"]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "unit": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "status": {
+          "type": "string",
+          "enum": ["menunggu", "diterbitkan", "ditolak"]
+        },
+        "requestedByUserId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "requestedByName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "requestedByRole": {
+          "type": "string",
+          "enum": ["admin_qr", "kanit", "kadep", "kadiv", "direktur"]
+        },
+        "requestedAt": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 48
+        },
+        "issuedDocNumber": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "rejectionReason": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "processedByUserId": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "processedByName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "processedAt": {
+          "type": "string",
+          "maxLength": 48
+        },
+        "usedDocumentId": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "category",
+        "title",
+        "unit",
+        "notes",
+        "status",
+        "requestedByUserId",
+        "requestedByName",
+        "requestedByRole",
+        "requestedAt",
+        "ownerUid",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -355,6 +590,14 @@
     "/portal_documents/{docId}": {
       "schema": { "$ref": "#/entities/PortalDocument" },
       "description": "Shared regulatory document catalog and workflow state synchronized across devices."
+    },
+    "/portal_notifications/{notifId}": {
+      "schema": { "$ref": "#/entities/PortalNotification" },
+      "description": "Immutable unit-scoped workflow and numbering notifications synchronized in real time."
+    },
+    "/numbering_requests/{reqId}": {
+      "schema": { "$ref": "#/entities/NumberingRequest" },
+      "description": "Pre-numbering requests to Admin QR for Pedoman, Panduan, and SK documents."
     }
   }
 }

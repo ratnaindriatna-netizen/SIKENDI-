@@ -16,6 +16,7 @@ import {
   analyzeDocumentHealth,
   buildDepartmentActivity12m,
   buildMonthlyUsageTrends,
+  formatDisplayDocNumber,
 } from '../../utils/documentLogic';
 
 export const DocumentAnalyticsTab: React.FC = () => {
@@ -341,7 +342,10 @@ export const DocumentAnalyticsTab: React.FC = () => {
                         {idx + 1}. {doc.title}
                       </p>
                       <p className="text-[11px] text-slate-500 font-mono">
-                        {doc.docNumber} · {doc.unit}
+                        {formatDisplayDocNumber(doc)
+                          ? `${formatDisplayDocNumber(doc)} · `
+                          : ''}
+                        {doc.unit}
                       </p>
                     </div>
                     <span className="font-mono text-xs font-bold text-[#0065A4] tabular-nums whitespace-nowrap shrink-0">

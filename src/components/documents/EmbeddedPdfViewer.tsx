@@ -5,6 +5,7 @@ import {
   Download,
   FileWarning,
   Loader2,
+  Lock,
   Stamp,
   ZoomIn,
   ZoomOut,
@@ -16,9 +17,11 @@ import type { HospitalDocument } from '../../types/qr';
 import { base64ToUint8Array } from '../../utils/ccStampService';
 import {
   buildTitleSyncedFileName,
+  canDownloadDocument,
   getDocumentWorkflowPolicy,
   getSyncedKebijakanData,
   getSyncedSpoData,
+  VIEW_ONLY_OTHER_UNIT_LABEL,
 } from '../../utils/documentLogic';
 import { generateSpoPdfDataUri } from '../../utils/spoGenerator';
 import { generateKebijakanPdfDataUri } from '../../utils/kebijakanGenerator';
@@ -43,6 +46,7 @@ export const EmbeddedPdfViewer: React.FC<EmbeddedPdfViewerProps> = ({
     addToast,
   } = useAppStore();
   const isAdminQr = currentUser?.role === 'admin_qr';
+  const allowDownload = canDownloadDocument(currentUser, doc);
   const policy = getDocumentWorkflowPolicy(doc.category);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -255,6 +259,14 @@ export const EmbeddedPdfViewer: React.FC<EmbeddedPdfViewerProps> = ({
   }, [doc.id, loading, noPdfUploaded, errorMsg, pageNumber, scale, numPages]);
 
   const handleDownloadPdf = () => {
+    if (!allowDownload) {
+      addToast({
+        type: 'warning',
+        title: VIEW_ONLY_OTHER_UNIT_LABEL,
+        description: 'Anda hanya dapat melihat pratinjau untuk dokumen di luar cakupan Anda.',
+      });
+      return;
+    }
     const bytes = pdfBytesRef.current;
     if (!bytes) {
       addToast({
@@ -290,6 +302,14 @@ export const EmbeddedPdfViewer: React.FC<EmbeddedPdfViewerProps> = ({
   };
 
   const handleDownloadUc = async () => {
+    if (!allowDownload) {
+      addToast({
+        type: 'warning',
+        title: VIEW_ONLY_OTHER_UNIT_LABEL,
+        description: 'Anda hanya dapat melihat pratinjau untuk dokumen di luar cakupan Anda.',
+      });
+      return;
+    }
     setDownloadingUc(true);
     try {
       await downloadUncontrolledCopyPdf(doc.id);
@@ -357,31 +377,40 @@ export const EmbeddedPdfViewer: React.FC<EmbeddedPdfViewerProps> = ({
 
           <span className="h-4 w-px bg-slate-300 mx-1 hidden sm:inline" aria-hidden="true" />
 
-          {isAdminQr && policy.requiresControlCopy && (
-            <button
-              type="button"
-              disabled={downloadingUc || !hasPdf}
-              onClick={() => void handleDownloadUc()}
-              className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:border-[#0065A4] hover:text-[#0065A4] disabled:opacity-50 transition-all whitespace-nowrap"
-            >
-              {downloadingUc ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <Stamp className="w-3.5 h-3.5 text-[#0065A4]" />
+          {allowDownload ? (
+            <>
+              {isAdminQr && policy.requiresControlCopy && (
+                <button
+                  type="button"
+                  disabled={downloadingUc || !hasPdf}
+                  onClick={() => void handleDownloadUc()}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:border-[#0065A4] hover:text-[#0065A4] disabled:opacity-50 transition-all whitespace-nowrap"
+                >
+                  {downloadingUc ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Stamp className="w-3.5 h-3.5 text-[#0065A4]" />
+                  )}
+                  <span>Uncontrolled Copy</span>
+                </button>
               )}
-              <span>Uncontrolled Copy</span>
-            </button>
-          )}
 
-          <button
-            type="button"
-            disabled={!hasPdf}
-            onClick={handleDownloadPdf}
-            className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#0065A4] to-[#00A63E] px-3.5 py-1.5 text-xs font-semibold text-white hover:opacity-95 disabled:opacity-45 shadow-sm transition-all whitespace-nowrap"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>Unduh PDF</span>
-          </button>
+              <button
+                type="button"
+                disabled={!hasPdf}
+                onClick={handleDownloadPdf}
+                className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#0065A4] to-[#00A63E] px-3.5 py-1.5 text-xs font-semibold text-white hover:opacity-95 disabled:opacity-45 shadow-sm transition-all whitespace-nowrap"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Unduh PDF</span>
+              </button>
+            </>
+          ) : (
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-800 whitespace-nowrap">
+              <Lock className="w-3.5 h-3.5 shrink-0" />
+              <span>{VIEW_ONLY_OTHER_UNIT_LABEL}</span>
+            </span>
+          )}
         </div>
       </div>
 
@@ -423,7 +452,12 @@ export const EmbeddedPdfViewer: React.FC<EmbeddedPdfViewerProps> = ({
           scrollerClassName={`${heightClassName} overflow-y-auto p-3 sm:p-4`}
           contentClassName="min-w-full w-max flex justify-center items-start"
         >
-          <div className="shadow-md border border-slate-300 bg-white">
+          <div
+            onContextMenu={(e) => {
+              if (!allowDownload) e.preventDefault();
+            }}
+            className="shadow-md border border-slate-300 bg-white select-none"
+          >
             <canvas
               ref={canvasRef}
               data-testid="pdf-preview-canvas"

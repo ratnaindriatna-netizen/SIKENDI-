@@ -136,7 +136,12 @@ export default async function handler(req: HttpLikeRequest, res: HttpLikeRespons
     category,
     title: typeof rawDoc.title === 'string' ? rawDoc.title : '',
     unit: docUnit,
-    docNumber: typeof rawDoc.docNumber === 'string' ? rawDoc.docNumber : '',
+    docNumber:
+      category === 'Program Kerja' || category === 'Laporan Evaluasi'
+        ? ''
+        : typeof rawDoc.docNumber === 'string'
+        ? rawDoc.docNumber
+        : '',
     stage,
     picInputName: typeof rawDoc.picInputName === 'string' ? rawDoc.picInputName : '',
     createdBy: typeof rawDoc.createdBy === 'string' ? rawDoc.createdBy : '',

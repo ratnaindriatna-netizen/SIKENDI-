@@ -31,14 +31,25 @@ import {
 } from '../../types/qr';
 import {
   REGULATION_FOLDER_ORDER,
+  VIEW_ONLY_OTHER_UNIT_LABEL,
   analyzeDocumentHealth,
   buildTitleSyncedFileName,
   canCreateRegulation,
+  canDownloadDocument,
   canEditUnit,
+  canViewComplianceAlertForDocument,
   canViewControlCopyAnalytics,
+  formatDisplayDocNumber,
   getDocumentWorkflowPolicy,
   getRegulationFolderLabel,
+  isUnitInRoleScope,
 } from '../../utils/documentLogic';
+import {
+  buildFilesDivisionSections,
+  getFilesUnitDisplayName,
+  stripUnitWordPrefix,
+  type FilesDivisionUnitSlot,
+} from '../../data/masterData';
 import { exportDocumentsToExcel } from '../../utils/excelService';
 import {
   generateSpoDocxBlob,
@@ -139,8 +150,41 @@ export const DocumentFilesTab: React.FC = () => {
     }
   }, [focusedDocId, clearFocusedDoc, visibleDocuments]);
 
+  const divisionSections = useMemo(
+    () => buildFilesDivisionSections(allUnits),
+    [allUnits]
+  );
+
+  const allDivisionSlots = useMemo(
+    () => divisionSections.flatMap((sec) => sec.slots),
+    [divisionSections]
+  );
+
+  const [selectedSlotKey, setSelectedSlotKey] = useState<string | null>(null);
+
   const activeUnit: HospitalUnit | null =
     viewMode !== 'grid' && viewMode !== 'all_units' ? viewMode : null;
+
+  const activeSlot: FilesDivisionUnitSlot | null = useMemo(() => {
+    if (selectedSlotKey) {
+      const found = allDivisionSlots.find((s) => s.slotKey === selectedSlotKey);
+      if (found) return found;
+    }
+    if (activeUnit) {
+      return (
+        allDivisionSlots.find(
+          (s) => s.primaryUnit === activeUnit || s.matchUnits.includes(activeUnit)
+        ) ?? null
+      );
+    }
+    return null;
+  }, [selectedSlotKey, activeUnit, allDivisionSlots]);
+
+  const activeDisplayLabel = activeSlot
+    ? activeSlot.displayName
+    : activeUnit
+    ? getFilesUnitDisplayName(activeUnit)
+    : null;
 
   const selectedDoc = useMemo(
     () => visibleDocuments.find((d) => d.id === selectedDocId) ?? null,
@@ -152,39 +196,69 @@ export const DocumentFilesTab: React.FC = () => {
     [visibleDocuments, previewDocId]
   );
 
-  // Per-unit overview metrics for the Unit Folder Grid
-  const unitDirectoryCards = useMemo(() => {
+  // Per-division & per-folder overview metrics (only show compliance attention badges for in-scope units)
+  const divisionDirectorySections = useMemo(() => {
     const refDate = new Date(`${wibDateKey}T05:00:00.000Z`);
-    return allUnits.map((unit) => {
-      const unitDocs = visibleDocuments.filter((d) => d.unit === unit);
-      let activeCount = 0;
-      let warningCount = 0;
-      let expiredCount = 0;
-      const populatedCategories = new Set<DocumentCategory>();
+    return divisionSections.map((section) => {
+      const cards = section.slots.map((slot) => {
+        const matchSet = new Set(slot.matchUnits.map((u) => u.toLowerCase()));
+        const unitDocs = visibleDocuments.filter((d) =>
+          matchSet.has(d.unit.toLowerCase())
+        );
+        const inComplianceScope = currentUser
+          ? slot.matchUnits.some((u) => isUnitInRoleScope(currentUser, u))
+          : false;
+        let activeCount = 0;
+        let warningCount = 0;
+        let expiredCount = 0;
+        const populatedCategories = new Set<DocumentCategory>();
 
-      for (const doc of unitDocs) {
-        populatedCategories.add(doc.category);
-        const health = analyzeDocumentHealth(doc, refDate);
-        if (health.status === 'berlaku') activeCount += 1;
-        else if (health.status === 'mendekati_expired' || health.status === 'perlu_review') {
-          warningCount += 1;
-        } else if (health.status === 'expired' || health.status === 'obsolete') {
-          expiredCount += 1;
+        for (const doc of unitDocs) {
+          populatedCategories.add(doc.category);
+          const health = analyzeDocumentHealth(doc, refDate);
+          if (health.status === 'berlaku') activeCount += 1;
+          else if (
+            inComplianceScope &&
+            (health.status === 'mendekati_expired' || health.status === 'perlu_review')
+          ) {
+            warningCount += 1;
+          } else if (
+            inComplianceScope &&
+            (health.status === 'expired' || health.status === 'obsolete')
+          ) {
+            expiredCount += 1;
+          }
         }
-      }
+
+        const editable = currentUser
+          ? slot.matchUnits.some((u) => canEditUnit(currentUser, u))
+          : false;
+        const canDownloadFolder = currentUser
+          ? slot.matchUnits.some((u) => isUnitInRoleScope(currentUser, u))
+          : false;
+
+        return {
+          slot,
+          unit: slot.primaryUnit,
+          displayName: stripUnitWordPrefix(slot.displayName),
+          total: unitDocs.length,
+          activeCount,
+          warningCount,
+          expiredCount,
+          populatedCategoryCount: populatedCategories.size,
+          editable,
+          canDownloadFolder,
+        };
+      });
 
       return {
-        unit,
-        total: unitDocs.length,
-        activeCount,
-        warningCount,
-        expiredCount,
-        populatedCategoryCount: populatedCategories.size,
+        ...section,
+        cards,
       };
     });
-  }, [allUnits, visibleDocuments, wibDateKey]);
+  }, [divisionSections, visibleDocuments, wibDateKey, currentUser]);
 
-  // Instant live search across all visible documents when on Unit Folder Grid overview
+  // Instant live search across all visible documents when on Folder Grid overview
   const gridMatchingDocs = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
     if (!q) return [];
@@ -193,32 +267,73 @@ export const DocumentFilesTab: React.FC = () => {
       .map((doc) => ({ doc, health: analyzeDocumentHealth(doc, refDate) }))
       .filter(({ doc, health }) => {
         const catLabel = getRegulationFolderLabel(doc.category);
-        const hay = `${doc.title} ${doc.docNumber} ${doc.unit} ${doc.category} ${catLabel} ${doc.documentSubcategory ?? ''} ${doc.version} ${doc.picInputName ?? ''} ${doc.createdBy} ${health.statusLabel} ${(doc.tags ?? []).join(' ')}`.toLowerCase();
+        const displayNum = formatDisplayDocNumber(doc);
+        const hay = `${doc.title} ${displayNum} ${doc.unit} ${getFilesUnitDisplayName(doc.unit)} ${doc.category} ${catLabel} ${doc.documentSubcategory ?? ''} ${doc.version} ${doc.picInputName ?? ''} ${doc.createdBy} ${health.statusLabel} ${(doc.tags ?? []).join(' ')}`.toLowerCase();
         return hay.includes(q);
       });
   }, [visibleDocuments, searchTerm, wibDateKey]);
 
-  const filteredUnitDirectoryCards = useMemo(() => {
+  const filteredDivisionSections = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
-    if (!q) return unitDirectoryCards.map((c) => ({ ...c, matchedCount: 0 }));
-    const matchCountByUnit = new Map<string, number>();
-    for (const item of gridMatchingDocs) {
-      matchCountByUnit.set(item.doc.unit, (matchCountByUnit.get(item.doc.unit) ?? 0) + 1);
+    const matchCountByUnitLower = new Map<string, number>();
+    if (q) {
+      for (const item of gridMatchingDocs) {
+        const key = item.doc.unit.toLowerCase();
+        matchCountByUnitLower.set(key, (matchCountByUnitLower.get(key) ?? 0) + 1);
+      }
     }
-    return unitDirectoryCards
-      .map((c) => ({ ...c, matchedCount: matchCountByUnit.get(c.unit) ?? 0 }))
-      .filter((c) => c.unit.toLowerCase().includes(q) || c.matchedCount > 0);
-  }, [unitDirectoryCards, gridMatchingDocs, searchTerm]);
+    return divisionDirectorySections
+      .map((section) => {
+        const sectionMatches = q ? section.title.toLowerCase().includes(q) : true;
+        const filteredCards = section.cards
+          .map((card) => {
+            const matchedCount = q
+              ? card.slot.matchUnits.reduce(
+                  (sum, u) => sum + (matchCountByUnitLower.get(u.toLowerCase()) ?? 0),
+                  0
+                )
+              : 0;
+            return { ...card, matchedCount };
+          })
+          .filter((card) => {
+            if (!q || sectionMatches) return true;
+            return (
+              card.displayName.toLowerCase().includes(q) ||
+              card.slot.matchUnits.some((u) => u.toLowerCase().includes(q)) ||
+              card.matchedCount > 0
+            );
+          });
+        return {
+          ...section,
+          cards: filteredCards,
+        };
+      })
+      .filter((section) => section.cards.length > 0);
+  }, [divisionDirectorySections, gridMatchingDocs, searchTerm]);
 
-  // Documents scoped to current unit (or all units when viewing combined list)
+  const totalFolderCount = useMemo(
+    () => divisionDirectorySections.reduce((sum, s) => sum + s.cards.length, 0),
+    [divisionDirectorySections]
+  );
+
+  const visibleFilteredFolderCount = useMemo(
+    () => filteredDivisionSections.reduce((sum, s) => sum + s.cards.length, 0),
+    [filteredDivisionSections]
+  );
+
+  // Documents scoped to current opened folder (or all folders when viewing combined list)
   const scopedUnitDocs = useMemo(() => {
+    if (activeSlot) {
+      const matchSet = new Set(activeSlot.matchUnits.map((u) => u.toLowerCase()));
+      return visibleDocuments.filter((d) => matchSet.has(d.unit.toLowerCase()));
+    }
     if (activeUnit) {
       return visibleDocuments.filter((d) => d.unit === activeUnit);
     }
     return visibleDocuments;
-  }, [visibleDocuments, activeUnit]);
+  }, [visibleDocuments, activeSlot, activeUnit]);
 
-  // Category counts inside the opened unit (or current scope)
+  // Category counts inside the opened folder (or current scope)
   const categoryCounts = useMemo(() => {
     const map: Record<string, number> = { ALL: scopedUnitDocs.length };
     for (const cat of REGULATION_FOLDER_ORDER) {
@@ -227,7 +342,7 @@ export const DocumentFilesTab: React.FC = () => {
     return map;
   }, [scopedUnitDocs]);
 
-  // Filtered documents inside the active unit + selected category + unit search + status
+  // Filtered documents inside the active folder + selected category + search + status
   const filteredDocs = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
     const refDate = new Date(`${wibDateKey}T05:00:00.000Z`);
@@ -237,33 +352,36 @@ export const DocumentFilesTab: React.FC = () => {
         if (selectedCategory !== 'ALL' && doc.category !== selectedCategory) return false;
 
         if (statusFilter === 'berlaku' && health.status !== 'berlaku') return false;
-        if (
-          statusFilter === 'warning' &&
-          health.status !== 'mendekati_expired' &&
-          health.status !== 'perlu_review'
-        ) {
-          return false;
+        if (statusFilter === 'warning') {
+          if (!canViewComplianceAlertForDocument(currentUser, doc)) return false;
+          if (health.status !== 'mendekati_expired' && health.status !== 'perlu_review') {
+            return false;
+          }
         }
-        if (
-          statusFilter === 'expired_obsolete' &&
-          health.status !== 'expired' &&
-          health.status !== 'obsolete'
-        ) {
-          return false;
+        if (statusFilter === 'expired_obsolete') {
+          if (!canViewComplianceAlertForDocument(currentUser, doc)) return false;
+          if (health.status !== 'expired' && health.status !== 'obsolete') {
+            return false;
+          }
         }
-        if (statusFilter === 'annual_review' && !health.annualReviewDue) return false;
+        if (statusFilter === 'annual_review') {
+          if (!canViewComplianceAlertForDocument(currentUser, doc)) return false;
+          if (!health.annualReviewDue) return false;
+        }
 
         if (q) {
           const catLabel = getRegulationFolderLabel(doc.category);
-          const hay = `${doc.title} ${doc.docNumber} ${doc.unit} ${doc.category} ${catLabel} ${doc.documentSubcategory ?? ''} ${doc.version} ${doc.picInputName ?? ''} ${doc.createdBy} ${health.statusLabel} ${(doc.tags ?? []).join(' ')}`.toLowerCase();
+          const displayNum = formatDisplayDocNumber(doc);
+          const hay = `${doc.title} ${displayNum} ${doc.unit} ${getFilesUnitDisplayName(doc.unit)} ${doc.category} ${catLabel} ${doc.documentSubcategory ?? ''} ${doc.version} ${doc.picInputName ?? ''} ${doc.createdBy} ${health.statusLabel} ${(doc.tags ?? []).join(' ')}`.toLowerCase();
           if (!hay.includes(q)) return false;
         }
         return true;
       });
-  }, [scopedUnitDocs, selectedCategory, statusFilter, searchTerm, wibDateKey]);
+  }, [scopedUnitDocs, selectedCategory, statusFilter, searchTerm, wibDateKey, currentUser]);
 
-  const handleOpenUnit = (unit: HospitalUnit) => {
-    setViewMode(unit);
+  const handleOpenSlot = (slot: FilesDivisionUnitSlot) => {
+    setSelectedSlotKey(slot.slotKey);
+    setViewMode(slot.primaryUnit);
     setSelectedCategory('ALL');
     setStatusFilter('ALL');
     setSearchTerm('');
@@ -280,6 +398,14 @@ export const DocumentFilesTab: React.FC = () => {
   };
 
   const handleDownloadWord = async (doc: HospitalDocument) => {
+    if (!canDownloadDocument(currentUser, doc)) {
+      addToast({
+        type: 'warning',
+        title: VIEW_ONLY_OTHER_UNIT_LABEL,
+        description: 'Anda hanya dapat melihat pratinjau untuk dokumen di luar cakupan Anda.',
+      });
+      return;
+    }
     recordDocumentAccess(doc.id, 'download');
     const docPolicy = getDocumentWorkflowPolicy(doc.category);
     const fileName = buildTitleSyncedFileName(
@@ -322,6 +448,14 @@ export const DocumentFilesTab: React.FC = () => {
   };
 
   const handleDownloadPdf = async (doc: HospitalDocument) => {
+    if (!canDownloadDocument(currentUser, doc)) {
+      addToast({
+        type: 'warning',
+        title: VIEW_ONLY_OTHER_UNIT_LABEL,
+        description: 'Anda hanya dapat melihat pratinjau untuk dokumen di luar cakupan Anda.',
+      });
+      return;
+    }
     const docPolicy = getDocumentWorkflowPolicy(doc.category);
     const fileName = buildTitleSyncedFileName(
       doc.title,
@@ -367,12 +501,12 @@ export const DocumentFilesTab: React.FC = () => {
   const handleExportExcel = () => {
     try {
       const docsToExport = viewMode === 'grid' ? visibleDocuments : filteredDocs.map((i) => i.doc);
-      const scopeLabel = activeUnit ? `Unit ${activeUnit}` : 'Semua Unit';
+      const scopeLabel = activeDisplayLabel ? activeDisplayLabel : 'Semua Bagian';
       const fileName = exportDocumentsToExcel(docsToExport, scopeLabel);
       addToast({
         type: 'success',
         title: 'Ekspor Excel (.xlsx) Berhasil',
-        description: `${fileName} berisi ${docsToExport.length} dokumen terkendali + Ringkasan Kepatuhan Unit.`,
+        description: `${fileName} berisi ${docsToExport.length} dokumen terkendali + Ringkasan Kepatuhan.`,
       });
     } catch {
       addToast({
@@ -437,7 +571,7 @@ export const DocumentFilesTab: React.FC = () => {
 
   return (
     <div className="space-y-5 min-w-0 max-w-full">
-      {/* LEVEL 1: UNIT FOLDER DIRECTORY GRID */}
+      {/* LEVEL 1: DIVISION-GROUPED DIRECTORY GRID (TANPA TULISAN "UNIT") */}
       {viewMode === 'grid' && (
         <div className="space-y-4">
           <div className="ios-glass p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
@@ -445,34 +579,38 @@ export const DocumentFilesTab: React.FC = () => {
               <div className="flex items-center gap-2">
                 <FolderOpen className="w-4 h-4 text-[#0065A4] shrink-0" />
                 <h2 className="text-sm sm:text-base font-bold text-slate-900">
-                  Direktori Folder Regulasi per Unit
+                  Direktori Folder Regulasi
                 </h2>
               </div>
               <p className="text-xs text-slate-600 mt-1">
-                Pilih folder unit di bawah untuk membuka 7 kategori regulasi (Kebijakan, Pedoman,
-                Panduan, SK Tim, SPO, Program Kerja, dan Laporan Evaluasi).
+                Pilih folder di bawah sesuai bagian (Medical, Ancillary, Nursing, Komite, Management)
+                untuk membuka 7 kategori regulasi (Kebijakan, Pedoman, Panduan, SK Tim, SPO, Program Kerja, dan Laporan Evaluasi).
               </p>
               {currentUser && (
                 <p className="text-[11px] text-slate-500 mt-1">
                   Hak akses Anda:{' '}
                   {currentUser.role === 'admin_qr' ? (
                     <strong className="text-[#0065A4]">
-                      Input Dokumen, Review, Verifikasi &amp; Pemberian Copy (Semua Unit)
+                      Input Dokumen, Review, Verifikasi &amp; Pemberian Copy (Semua Bagian)
                     </strong>
                   ) : currentUser.role === 'direktur' ? (
                     <strong className="text-[#004E82]">
-                      Mode lihat saja — Lihat &amp; Unduh Seluruh Dokumen Semua Unit
+                      Mode lihat saja — Lihat &amp; Unduh Seluruh Dokumen Semua Bagian
                     </strong>
                   ) : currentUser.role === 'kadiv' || currentUser.role === 'kadep' ? (
                     <strong className="text-[#008532]">
-                      Input &amp; Persetujuan {currentUser.role === 'kadiv' ? 'KADIV' : 'KADEP'} Unit:{' '}
-                      {(currentUser.managedUnits ?? [currentUser.unit]).join(', ')}
+                      Input &amp; Persetujuan {currentUser.role === 'kadiv' ? 'KADIV' : 'KADEP'}:{' '}
+                      {(currentUser.managedUnits ?? [currentUser.unit])
+                        .map((u) => getFilesUnitDisplayName(u))
+                        .join(', ')}
                     </strong>
                   ) : canCreate ? (
                     <span>
-                      <strong className="text-[#0065A4]">Buat &amp; Ajukan ({currentUser.unit})</strong>
+                      <strong className="text-[#0065A4]">
+                        Buat &amp; Ajukan ({getFilesUnitDisplayName(currentUser.unit)})
+                      </strong>
                       {' · '}
-                      <span>View Only (Unit Lain)</span>
+                      <span>Hanya lihat (bagian lain)</span>
                     </span>
                   ) : (
                     <span>View Only (Dokumen Rilis)</span>
@@ -485,6 +623,7 @@ export const DocumentFilesTab: React.FC = () => {
               <button
                 type="button"
                 onClick={() => {
+                  setSelectedSlotKey(null);
                   setViewMode('all_units');
                   setSelectedCategory('ALL');
                   setSearchTerm('');
@@ -492,7 +631,7 @@ export const DocumentFilesTab: React.FC = () => {
                 className="inline-flex items-center gap-1.5 rounded-full border border-[#0065A4]/25 bg-white/85 px-3.5 py-2 text-xs font-semibold text-[#004E82] hover:bg-[#0065A4] hover:text-white transition-all whitespace-nowrap"
               >
                 <FolderOpen className="w-3.5 h-3.5" />
-                <span>Semua Unit ({visibleDocuments.length})</span>
+                <span>Semua Bagian ({visibleDocuments.length})</span>
               </button>
               <button
                 type="button"
@@ -516,7 +655,7 @@ export const DocumentFilesTab: React.FC = () => {
             </div>
           </div>
 
-          {/* Live Search Bar on Files Per Unit Overview */}
+          {/* Live Search Bar on Files Directory Overview */}
           <div className="ios-glass p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center gap-2.5">
             <div className="relative flex-1">
               <Search className="w-4 h-4 text-[#0065A4] absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -524,8 +663,8 @@ export const DocumentFilesTab: React.FC = () => {
                 type="search"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder="Cari cepat dokumen atau unit (judul, nomor dokumen, unit, kategori, PIC, status)..."
-                aria-label="Cari dokumen dan folder unit"
+                placeholder="Cari cepat dokumen atau bagian (judul, nomor dokumen, bagian, kategori, PIC, status)..."
+                aria-label="Cari dokumen dan folder"
                 className="w-full rounded-full border border-white/90 bg-white/85 pl-10 pr-9 py-2.5 text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0065A4] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0065A4]/20"
               />
               {searchTerm && (
@@ -541,12 +680,12 @@ export const DocumentFilesTab: React.FC = () => {
             </div>
             <span className="rounded-full border border-white/90 bg-white/80 px-3 py-1.5 font-mono text-[11px] font-semibold text-slate-600 tabular-nums whitespace-nowrap shrink-0">
               {searchTerm.trim()
-                ? `${gridMatchingDocs.length} dokumen · ${filteredUnitDirectoryCards.length} unit`
-                : `${unitDirectoryCards.length} unit · ${visibleDocuments.length} dokumen`}
+                ? `${gridMatchingDocs.length} dokumen · ${visibleFilteredFolderCount} folder`
+                : `${totalFolderCount} folder · ${visibleDocuments.length} dokumen`}
             </span>
           </div>
 
-          {/* Instant Matching Documents Panel when searching from Unit Grid */}
+          {/* Instant Matching Documents Panel when searching from Grid */}
           {searchTerm.trim() && (
             <div className="ios-glass p-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -560,6 +699,7 @@ export const DocumentFilesTab: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => {
+                      setSelectedSlotKey(null);
                       setViewMode('all_units');
                       setSelectedCategory('ALL');
                     }}
@@ -579,6 +719,8 @@ export const DocumentFilesTab: React.FC = () => {
                   {gridMatchingDocs.slice(0, 12).map(({ doc, health }) => {
                     const squircle = CATEGORY_SQUIRCLE[doc.category] ?? CATEGORY_SQUIRCLE.SPO;
                     const CatIcon = squircle.icon;
+                    const allowDownload = canDownloadDocument(currentUser, doc);
+                    const displayNum = formatDisplayDocNumber(doc);
                     return (
                       <div
                         key={doc.id}
@@ -599,7 +741,8 @@ export const DocumentFilesTab: React.FC = () => {
                               {doc.title}
                             </p>
                             <p className="font-mono text-[11px] text-slate-500 truncate">
-                              {doc.docNumber} · Unit {doc.unit} · {getRegulationFolderLabel(doc.category)} · PIC:{' '}
+                              {displayNum ? `${displayNum} · ` : ''}
+                              {getFilesUnitDisplayName(doc.unit)} · {getRegulationFolderLabel(doc.category)} · PIC:{' '}
                               {doc.picInputName || doc.createdBy}
                             </p>
                           </div>
@@ -614,22 +757,31 @@ export const DocumentFilesTab: React.FC = () => {
                             <FileSearch className="w-3 h-3" />
                             <span>Pratinjau</span>
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => void handleDownloadWord(doc)}
-                            className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:border-[#0065A4]/50 hover:text-[#0065A4]"
-                          >
-                            <Download className="w-3 h-3" />
-                            <span>Word</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void handleDownloadPdf(doc)}
-                            className="inline-flex items-center gap-1 rounded-full border border-[#00A63E]/30 bg-[#00A63E]/10 px-2.5 py-1 text-[11px] font-semibold text-[#007E2E] hover:bg-[#00A63E] hover:text-white"
-                          >
-                            <Download className="w-3 h-3" />
-                            <span>PDF</span>
-                          </button>
+                          {allowDownload ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => void handleDownloadWord(doc)}
+                                className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:border-[#0065A4]/50 hover:text-[#0065A4]"
+                              >
+                                <Download className="w-3 h-3" />
+                                <span>Word</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleDownloadPdf(doc)}
+                                className="inline-flex items-center gap-1 rounded-full border border-[#00A63E]/30 bg-[#00A63E]/10 px-2.5 py-1 text-[11px] font-semibold text-[#007E2E] hover:bg-[#00A63E] hover:text-white"
+                              >
+                                <Download className="w-3 h-3" />
+                                <span>PDF</span>
+                              </button>
+                            </>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-100 px-2.5 py-1 text-[10px] font-medium text-slate-500">
+                              <Lock className="w-2.5 h-2.5" />
+                              <span>{VIEW_ONLY_OTHER_UNIT_LABEL}</span>
+                            </span>
+                          )}
                           <button
                             type="button"
                             onClick={() => handleOpenDoc(doc)}
@@ -647,108 +799,141 @@ export const DocumentFilesTab: React.FC = () => {
             </div>
           )}
 
-          {filteredUnitDirectoryCards.length === 0 ? (
+          {filteredDivisionSections.length === 0 ? (
             <div className="ios-glass p-8 text-center space-y-2">
               <FolderOpen className="w-8 h-8 text-slate-400 mx-auto" />
               <p className="text-sm font-bold text-slate-800">
-                Tidak ada folder unit yang cocok dengan &ldquo;{searchTerm.trim()}&rdquo;
+                Tidak ada folder yang cocok dengan &ldquo;{searchTerm.trim()}&rdquo;
               </p>
               <button
                 type="button"
                 onClick={() => setSearchTerm('')}
                 className="inline-flex items-center rounded-full border border-[#0065A4]/30 bg-white px-4 py-1.5 text-xs font-semibold text-[#0065A4] hover:bg-[#0065A4]/10"
               >
-                Tampilkan Semua Folder Unit
+                Tampilkan Semua Folder
               </button>
             </div>
           ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-            {filteredUnitDirectoryCards.map((item, idx) => {
-              const editable = currentUser ? canEditUnit(currentUser, item.unit) : false;
-              return (
-                <motion.button
-                  key={item.unit}
-                  type="button"
-                  initial={{ opacity: 0, y: 10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ duration: 0.22, delay: Math.min(idx * 0.03, 0.2) }}
-                  onClick={() => handleOpenUnit(item.unit)}
-                  className="group ios-glass p-4 sm:p-5 text-left hover:bg-white/95 hover:-translate-y-0.5 hover:shadow-lg hover:border-[#0065A4]/35 transition-all duration-200 flex flex-col justify-between gap-4"
-                >
-                  <div className="flex items-start justify-between gap-3 w-full">
-                    <div className="w-11 h-11 rounded-[15px] bg-gradient-to-br from-[#0065A4] to-[#00A63E] shadow-md shadow-[#0065A4]/20 flex items-center justify-center text-white shrink-0 group-hover:scale-105 transition-transform">
-                      <Folder className="w-5 h-5" />
+            <div className="space-y-5">
+              {filteredDivisionSections.map((section) => {
+                const sectionDocTotal = section.cards.reduce((sum, c) => sum + c.total, 0);
+                return (
+                  <section
+                    key={section.id}
+                    aria-label={`Bagian ${section.title}`}
+                    className="ios-glass p-4 sm:p-5 space-y-3.5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-200/70">
+                      <div className="flex items-center gap-2.5">
+                        <span className="inline-flex h-7 w-1.5 rounded-full bg-gradient-to-b from-[#0065A4] to-[#00A63E]" />
+                        <div>
+                          <h3 className="text-sm sm:text-base font-extrabold text-slate-900">
+                            {section.title}
+                          </h3>
+                          <p className="text-[11px] text-slate-500">{section.subtitle}</p>
+                        </div>
+                      </div>
+                      <span className="rounded-full border border-[#0065A4]/20 bg-[#0065A4]/8 px-3 py-1 font-mono text-[11px] font-bold text-[#004E82] tabular-nums">
+                        {section.cards.length} folder · {sectionDocTotal} dokumen
+                      </span>
                     </div>
-                    <span
-                      className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10px] font-semibold whitespace-nowrap ${
-                        editable
-                          ? 'border-[#0065A4]/25 bg-[#0065A4]/10 text-[#004E82]'
-                          : 'border-slate-200 bg-slate-100/80 text-slate-600'
-                      }`}
-                    >
-                      {editable ? (
-                        <>
-                          <Pencil className="w-2.5 h-2.5" />
-                          <span>Akses Kelola</span>
-                        </>
-                      ) : (
-                        <>
-                          <Lock className="w-2.5 h-2.5" />
-                          <span>View Only</span>
-                        </>
-                      )}
-                    </span>
-                  </div>
 
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <h3 className="text-base font-extrabold text-slate-900 group-hover:text-[#0065A4] transition-colors">
-                        Unit {item.unit}
-                      </h3>
-                      <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-[#0065A4] group-hover:translate-x-0.5 transition-all shrink-0" />
-                    </div>
-                    <p className="text-xs text-slate-500">
-                      {item.populatedCategoryCount}/7 kategori regulasi terisi
-                    </p>
-                  </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+                      {section.cards.map((item, idx) => (
+                        <motion.button
+                          key={item.slot.slotKey}
+                          type="button"
+                          initial={{ opacity: 0, y: 10 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          transition={{ duration: 0.22, delay: Math.min(idx * 0.025, 0.16) }}
+                          onClick={() => handleOpenSlot(item.slot)}
+                          className="group rounded-[20px] border border-white/90 bg-white/75 p-4 sm:p-5 text-left hover:bg-white hover:-translate-y-0.5 hover:shadow-lg hover:border-[#0065A4]/35 transition-all duration-200 flex flex-col justify-between gap-4"
+                        >
+                          <div className="flex items-start justify-between gap-3 w-full">
+                            <div className="w-11 h-11 rounded-[15px] bg-gradient-to-br from-[#0065A4] to-[#00A63E] shadow-md shadow-[#0065A4]/20 flex items-center justify-center text-white shrink-0 group-hover:scale-105 transition-transform">
+                              <Folder className="w-5 h-5" />
+                            </div>
+                            <span
+                              className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10px] font-semibold whitespace-nowrap ${
+                                item.editable
+                                  ? 'border-[#0065A4]/25 bg-[#0065A4]/10 text-[#004E82]'
+                                  : item.canDownloadFolder
+                                  ? 'border-[#00A63E]/25 bg-[#00A63E]/10 text-[#007E2E]'
+                                  : 'border-slate-200 bg-slate-100/80 text-slate-600'
+                              }`}
+                            >
+                              {item.editable ? (
+                                <>
+                                  <Pencil className="w-2.5 h-2.5" />
+                                  <span>Akses Kelola</span>
+                                </>
+                              ) : item.canDownloadFolder ? (
+                                <>
+                                  <Eye className="w-2.5 h-2.5" />
+                                  <span>Lihat &amp; Unduh</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Lock className="w-2.5 h-2.5" />
+                                  <span>Hanya Lihat</span>
+                                </>
+                              )}
+                            </span>
+                          </div>
 
-                  <div className="pt-2.5 border-t border-slate-200/70 flex flex-wrap items-center justify-between gap-1.5 w-full">
-                    <span className="font-mono text-xs font-extrabold text-[#0065A4] tabular-nums">
-                      {item.matchedCount > 0
-                        ? `${item.matchedCount} cocok / ${item.total} dok`
-                        : `${item.total} dokumen`}
-                    </span>
-                    <div className="flex items-center gap-1.5">
-                      {item.activeCount > 0 && (
-                        <span className="rounded-full bg-[#00A63E]/12 text-[#008532] border border-[#00A63E]/25 px-2 py-0.5 text-[10px] font-semibold tabular-nums">
-                          {item.activeCount} Aktif
-                        </span>
-                      )}
-                      {item.warningCount + item.expiredCount > 0 && (
-                        <span className="rounded-full bg-amber-500/12 text-amber-700 border border-amber-500/25 px-2 py-0.5 text-[10px] font-semibold tabular-nums">
-                          {item.warningCount + item.expiredCount} Perhatian
-                        </span>
-                      )}
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <h4 className="text-base font-extrabold text-slate-900 group-hover:text-[#0065A4] transition-colors">
+                                {item.displayName}
+                              </h4>
+                              <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-[#0065A4] group-hover:translate-x-0.5 transition-all shrink-0" />
+                            </div>
+                            <p className="text-xs text-slate-500">
+                              {item.populatedCategoryCount}/7 kategori regulasi terisi
+                            </p>
+                          </div>
+
+                          <div className="pt-2.5 border-t border-slate-200/70 flex flex-wrap items-center justify-between gap-1.5 w-full">
+                            <span className="font-mono text-xs font-extrabold text-[#0065A4] tabular-nums">
+                              {item.matchedCount > 0
+                                ? `${item.matchedCount} cocok / ${item.total} dok`
+                                : `${item.total} dokumen`}
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              {item.activeCount > 0 && (
+                                <span className="rounded-full bg-[#00A63E]/12 text-[#008532] border border-[#00A63E]/25 px-2 py-0.5 text-[10px] font-semibold tabular-nums">
+                                  {item.activeCount} Aktif
+                                </span>
+                              )}
+                              {item.warningCount + item.expiredCount > 0 && (
+                                <span className="rounded-full bg-amber-500/12 text-amber-700 border border-amber-500/25 px-2 py-0.5 text-[10px] font-semibold tabular-nums">
+                                  {item.warningCount + item.expiredCount} Perhatian
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </motion.button>
+                      ))}
                     </div>
-                  </div>
-                </motion.button>
-              );
-            })}
-          </div>
+                  </section>
+                );
+              })}
+            </div>
           )}
         </div>
       )}
 
-      {/* LEVEL 2: OPENED UNIT (OR ALL UNITS) -> 7 REGULATION CATEGORIES + UNIT SEARCH + DOC ROWS */}
+      {/* LEVEL 2: OPENED FOLDER (OR ALL) -> 7 REGULATION CATEGORIES + SEARCH + DOC ROWS */}
       {viewMode !== 'grid' && (
         <div className="space-y-4">
-          {/* Unit Header & Quick Switcher */}
+          {/* Folder Header & Quick Switcher */}
           <div className="ios-glass p-4 sm:p-5 space-y-3.5">
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
                 <button
                   type="button"
                   onClick={() => {
+                    setSelectedSlotKey(null);
                     setViewMode('grid');
                     setSelectedCategory('ALL');
                     setStatusFilter('ALL');
@@ -757,12 +942,12 @@ export const DocumentFilesTab: React.FC = () => {
                   className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white/90 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:border-[#0065A4] hover:text-[#0065A4] transition-all whitespace-nowrap shrink-0"
                 >
                   <ArrowLeft className="w-3.5 h-3.5" />
-                  <span>Semua Folder Unit</span>
+                  <span>Semua Folder</span>
                 </button>
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <h2 className="text-base sm:text-lg font-extrabold text-slate-900 truncate">
-                      {activeUnit ? `Unit ${activeUnit}` : 'Semua Unit (Daftar Gabungan)'}
+                      {activeDisplayLabel ?? 'Semua Bagian (Daftar Gabungan)'}
                     </h2>
                     <span className="rounded-full bg-[#0065A4]/12 border border-[#0065A4]/20 px-2.5 py-0.5 font-mono text-xs font-bold text-[#0065A4] tabular-nums">
                       {scopedUnitDocs.length} dokumen
@@ -770,7 +955,7 @@ export const DocumentFilesTab: React.FC = () => {
                   </div>
                   <p className="text-xs text-slate-500 mt-0.5">
                     Pilih salah satu dari 7 kategori regulasi atau cari langsung di dalam{' '}
-                    {activeUnit ? `Unit ${activeUnit}` : 'seluruh unit'}.
+                    {activeDisplayLabel ?? 'seluruh bagian'}.
                   </p>
                 </div>
               </div>
@@ -798,23 +983,26 @@ export const DocumentFilesTab: React.FC = () => {
               </div>
             </div>
 
-            {/* Quick Unit Switcher Pills */}
+            {/* Quick Folder Switcher Pills */}
             <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-1 border-t border-slate-200/60">
-              {allUnits.map((u) => {
-                const isCurrent = activeUnit === u;
-                const count = visibleDocuments.filter((d) => d.unit === u).length;
+              {allDivisionSlots.map((slot) => {
+                const isCurrent = activeSlot?.slotKey === slot.slotKey;
+                const matchSet = new Set(slot.matchUnits.map((u) => u.toLowerCase()));
+                const count = visibleDocuments.filter((d) =>
+                  matchSet.has(d.unit.toLowerCase())
+                ).length;
                 return (
                   <button
-                    key={u}
+                    key={slot.slotKey}
                     type="button"
-                    onClick={() => handleOpenUnit(u)}
+                    onClick={() => handleOpenSlot(slot)}
                     className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-semibold transition-all whitespace-nowrap shrink-0 ${
                       isCurrent
                         ? 'border-transparent bg-gradient-to-r from-[#0065A4] to-[#00A63E] text-white shadow-xs'
                         : 'border-white/85 bg-white/65 text-slate-600 hover:bg-white hover:text-[#0065A4]'
                     }`}
                   >
-                    <span>{u}</span>
+                    <span>{stripUnitWordPrefix(slot.displayName)}</span>
                     <span
                       className={`font-mono text-[10px] tabular-nums px-1.5 py-0.2 rounded-full ${
                         isCurrent ? 'bg-white/25 text-white' : 'bg-slate-200/70 text-slate-600'
@@ -832,7 +1020,7 @@ export const DocumentFilesTab: React.FC = () => {
           <div className="ios-glass p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-xs font-bold text-slate-800">
-                7 Kategori Regulasi {activeUnit ? `— Unit ${activeUnit}` : '— Semua Unit'}
+                7 Kategori Regulasi {activeDisplayLabel ? `— ${activeDisplayLabel}` : '— Semua Bagian'}
               </p>
               <button
                 type="button"
@@ -918,15 +1106,15 @@ export const DocumentFilesTab: React.FC = () => {
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
                 placeholder={
-                  activeUnit
-                    ? `Cari di Unit ${activeUnit}${
+                  activeDisplayLabel
+                    ? `Cari di ${activeDisplayLabel}${
                         selectedCategory !== 'ALL'
                           ? ` · ${getRegulationFolderLabel(selectedCategory)}`
                           : ''
                       } (judul atau kode dokumen)...`
-                    : 'Cari judul atau kode dokumen di semua unit...'
+                    : 'Cari judul atau kode dokumen di semua bagian...'
                 }
-                aria-label="Cari dokumen di dalam unit"
+                aria-label="Cari dokumen"
                 className="w-full rounded-full border border-white/90 bg-white/80 pl-10 pr-9 py-2 text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0065A4] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0065A4]/20"
               />
               {searchTerm && (
@@ -982,9 +1170,9 @@ export const DocumentFilesTab: React.FC = () => {
                     ? 'Tidak ditemukan dokumen yang cocok dengan pencarian Anda.'
                     : selectedCategory !== 'ALL'
                     ? `Belum ada dokumen pada kategori ${getRegulationFolderLabel(selectedCategory)}${
-                        activeUnit ? ` di Unit ${activeUnit}` : ''
+                        activeDisplayLabel ? ` di ${activeDisplayLabel}` : ''
                       }.`
-                    : `Belum ada dokumen tersimpan${activeUnit ? ` di Unit ${activeUnit}` : ''}.`}
+                    : `Belum ada dokumen tersimpan${activeDisplayLabel ? ` di ${activeDisplayLabel}` : ''}.`}
                 </p>
                 <p className="text-xs text-slate-500 max-w-md mx-auto">
                   {searchTerm.trim() || statusFilter !== 'ALL'
@@ -1023,7 +1211,7 @@ export const DocumentFilesTab: React.FC = () => {
                 <HorizontalScrollContainer
                   className="hidden md:block rounded-[18px] border border-white/80 bg-white/30 overflow-hidden"
                   scrollerClassName="px-1"
-                  ariaLabel="Tabel Dokumen Unit"
+                  ariaLabel="Tabel Dokumen"
                 >
                   <table className="w-full min-w-[780px] text-left border-separate border-spacing-y-2">
                     <thead className="text-[11px] uppercase tracking-wider text-slate-500">
@@ -1042,6 +1230,12 @@ export const DocumentFilesTab: React.FC = () => {
                       {filteredDocs.map(({ doc, health }, idx) => {
                         const squircle = CATEGORY_SQUIRCLE[doc.category] ?? CATEGORY_SQUIRCLE.SPO;
                         const CatIcon = squircle.icon;
+                        const allowDownload = canDownloadDocument(currentUser, doc);
+                        const displayNum = formatDisplayDocNumber(doc);
+                        const subtitleParts = [
+                          displayNum || null,
+                          !activeDisplayLabel ? getFilesUnitDisplayName(doc.unit) : null,
+                        ].filter(Boolean);
 
                         return (
                           <motion.tr
@@ -1066,10 +1260,11 @@ export const DocumentFilesTab: React.FC = () => {
                                   <p className="text-xs sm:text-sm font-bold text-slate-900 group-hover:text-[#0065A4] transition-colors line-clamp-1">
                                     {doc.title}
                                   </p>
-                                  <p className="font-mono text-[11px] text-slate-500 truncate mt-0.5">
-                                    {doc.docNumber}
-                                    {!activeUnit && ` · Unit ${doc.unit}`}
-                                  </p>
+                                  {subtitleParts.length > 0 && (
+                                    <p className="font-mono text-[11px] text-slate-500 truncate mt-0.5">
+                                      {subtitleParts.join(' · ')}
+                                    </p>
+                                  )}
                                 </div>
                               </button>
                             </td>
@@ -1106,24 +1301,33 @@ export const DocumentFilesTab: React.FC = () => {
                                   <FileSearch className="w-3.5 h-3.5" />
                                   <span>Pratinjau</span>
                                 </button>
-                                <button
-                                  type="button"
-                                  onClick={() => void handleDownloadWord(doc)}
-                                  title="Unduh Word"
-                                  className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:border-[#0065A4]/50 hover:text-[#0065A4] transition-all whitespace-nowrap"
-                                >
-                                  <Download className="w-3 h-3" />
-                                  <span>Word</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => void handleDownloadPdf(doc)}
-                                  title="Unduh PDF"
-                                  className="inline-flex items-center gap-1 rounded-full border border-[#00A63E]/30 bg-[#00A63E]/10 px-2.5 py-1 text-[11px] font-semibold text-[#007E2E] hover:bg-[#00A63E] hover:text-white transition-all whitespace-nowrap"
-                                >
-                                  <Download className="w-3 h-3" />
-                                  <span>PDF</span>
-                                </button>
+                                {allowDownload ? (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleDownloadWord(doc)}
+                                      title="Unduh Word"
+                                      className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:border-[#0065A4]/50 hover:text-[#0065A4] transition-all whitespace-nowrap"
+                                    >
+                                      <Download className="w-3 h-3" />
+                                      <span>Word</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleDownloadPdf(doc)}
+                                      title="Unduh PDF"
+                                      className="inline-flex items-center gap-1 rounded-full border border-[#00A63E]/30 bg-[#00A63E]/10 px-2.5 py-1 text-[11px] font-semibold text-[#007E2E] hover:bg-[#00A63E] hover:text-white transition-all whitespace-nowrap"
+                                    >
+                                      <Download className="w-3 h-3" />
+                                      <span>PDF</span>
+                                    </button>
+                                  </>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-100 px-2.5 py-1 text-[10px] font-medium text-slate-500">
+                                    <Lock className="w-2.5 h-2.5" />
+                                    <span>{VIEW_ONLY_OTHER_UNIT_LABEL}</span>
+                                  </span>
+                                )}
                                 <button
                                   type="button"
                                   onClick={() => handleOpenDoc(doc)}
@@ -1156,6 +1360,13 @@ export const DocumentFilesTab: React.FC = () => {
                   {filteredDocs.map(({ doc, health }, idx) => {
                     const squircle = CATEGORY_SQUIRCLE[doc.category] ?? CATEGORY_SQUIRCLE.SPO;
                     const CatIcon = squircle.icon;
+                    const allowDownload = canDownloadDocument(currentUser, doc);
+                    const displayNum = formatDisplayDocNumber(doc);
+                    const mobileSub = [
+                      displayNum || null,
+                      getRegulationFolderLabel(doc.category),
+                      !activeDisplayLabel ? getFilesUnitDisplayName(doc.unit) : null,
+                    ].filter(Boolean);
                     return (
                       <motion.div
                         key={doc.id}
@@ -1186,8 +1397,7 @@ export const DocumentFilesTab: React.FC = () => {
                               {doc.title}
                             </p>
                             <p className="mt-0.5 text-[11px] text-slate-500 font-mono truncate">
-                              {doc.docNumber} · {getRegulationFolderLabel(doc.category)}
-                              {!activeUnit ? ` · ${doc.unit}` : ''}
+                              {mobileSub.join(' · ')}
                             </p>
                           </div>
                         </button>
@@ -1201,22 +1411,31 @@ export const DocumentFilesTab: React.FC = () => {
                             <FileSearch className="w-3 h-3" />
                             <span>Pratinjau</span>
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => void handleDownloadWord(doc)}
-                            className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700"
-                          >
-                            <Download className="w-3 h-3" />
-                            <span>Word</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void handleDownloadPdf(doc)}
-                            className="inline-flex items-center gap-1 rounded-full border border-[#00A63E]/30 bg-[#00A63E]/10 px-2.5 py-1 text-[11px] font-semibold text-[#007E2E]"
-                          >
-                            <Download className="w-3 h-3" />
-                            <span>PDF</span>
-                          </button>
+                          {allowDownload ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => void handleDownloadWord(doc)}
+                                className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700"
+                              >
+                                <Download className="w-3 h-3" />
+                                <span>Word</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleDownloadPdf(doc)}
+                                className="inline-flex items-center gap-1 rounded-full border border-[#00A63E]/30 bg-[#00A63E]/10 px-2.5 py-1 text-[11px] font-semibold text-[#007E2E]"
+                              >
+                                <Download className="w-3 h-3" />
+                                <span>PDF</span>
+                              </button>
+                            </>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-100 px-2.5 py-1 text-[10px] font-medium text-slate-500">
+                              <Lock className="w-2.5 h-2.5" />
+                              <span>{VIEW_ONLY_OTHER_UNIT_LABEL}</span>
+                            </span>
+                          )}
                           <button
                             type="button"
                             onClick={() => handleOpenDoc(doc)}

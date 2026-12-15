@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useRef } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   AlertTriangle,
@@ -28,6 +28,8 @@ import {
   analyzeDocumentHealth,
   buildUnitBreakdownChartData,
   canAccessModule,
+  canViewComplianceAlertForDocument,
+  formatDisplayDocNumber,
   type UnitBreakdownChartRow,
 } from '../utils/documentLogic';
 import { LEGACY_UNIT_CODES } from '../data/masterData';
@@ -76,6 +78,9 @@ export const DashboardView: React.FC = () => {
 
   const serverNow = useServerWibClock();
   const wibDateKey = getWibDateKey(serverNow);
+  const [warningUnitFilter, setWarningUnitFilter] = useState<string>('ALL');
+  const canFilterAllWarningUnits =
+    currentUser?.role === 'admin_qr' || currentUser?.role === 'direktur';
 
   const stats = useMemo(() => {
     const refDate = new Date(`${wibDateKey}T05:00:00.000Z`);
@@ -84,16 +89,21 @@ export const DashboardView: React.FC = () => {
       health: analyzeDocumentHealth(doc, refDate),
     }));
 
+    // Peringatan expired / mendekati expired / perlu review hanya untuk unit terkait
+    const complianceScopedAnalyzed = analyzed.filter(({ doc }) =>
+      canViewComplianceAlertForDocument(currentUser, doc)
+    );
+
     const categoryCounts = DOCUMENT_CATEGORIES.map((cat) => ({
       category: cat,
       count: documents.filter((d) => d.category === cat && d.stage !== 'archived').length,
     }));
 
     const activeNormal = analyzed.filter((a) => a.health.status === 'berlaku');
-    const nearExpiry = analyzed.filter(
+    const nearExpiry = complianceScopedAnalyzed.filter(
       (a) => a.health.status === 'mendekati_expired' || a.health.status === 'expired'
     );
-    const annualReviewDue = analyzed.filter(
+    const annualReviewDue = complianceScopedAnalyzed.filter(
       (a) => a.doc.stage === 'evaluation' && a.health.annualReviewDue
     );
     const waitingApproval = documents.filter(
@@ -119,13 +129,22 @@ export const DashboardView: React.FC = () => {
       allChartUnits
     );
 
-    const earlyWarnings = analyzed
+    const earlyWarningsAll = complianceScopedAnalyzed
       .filter(
         (a) =>
           a.doc.stage === 'evaluation' &&
           (a.health.expiryWindow !== null || a.health.annualReviewDue)
       )
       .sort((a, b) => a.health.daysUntilExpiry - b.health.daysUntilExpiry);
+
+    const earlyWarningUnits = Array.from(
+      new Set(earlyWarningsAll.map((item) => item.doc.unit))
+    ).sort((a, b) => a.localeCompare(b, 'id'));
+
+    const earlyWarnings =
+      canFilterAllWarningUnits && warningUnitFilter !== 'ALL'
+        ? earlyWarningsAll.filter((item) => item.doc.unit === warningUnitFilter)
+        : earlyWarningsAll;
 
     const nonArchivedCount = Math.max(
       1,
@@ -141,9 +160,18 @@ export const DashboardView: React.FC = () => {
       waitingApproval,
       unitBreakdown,
       earlyWarnings,
+      earlyWarningUnits,
       compliancePct,
     };
-  }, [documents, allHospitalDocuments, wibDateKey, allUnits]);
+  }, [
+    documents,
+    allHospitalDocuments,
+    wibDateKey,
+    allUnits,
+    currentUser,
+    canFilterAllWarningUnits,
+    warningUnitFilter,
+  ]);
 
   // Pertahankan referensi array breakdown yang sama selama isi datanya tidak berubah
   const stableUnitBreakdownRef = useRef<UnitBreakdownChartRow[]>(stats.unitBreakdown);
@@ -384,20 +412,20 @@ export const DashboardView: React.FC = () => {
                     statusFilter: 'ALL',
                   })
                 }
-                className="ios-glass group text-left px-4 py-4 hover:-translate-y-1 hover:bg-white/80 hover:shadow-[0_12px_30px_rgba(0,101,164,0.14)] transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0065A4]"
+                className="ios-glass group text-center px-4 py-4 flex flex-col items-center justify-center hover:-translate-y-1 hover:bg-white/80 hover:shadow-[0_12px_30px_rgba(0,101,164,0.14)] transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0065A4]"
               >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-slate-600">{item.category}</span>
-                  <span
-                    className={`w-9 h-9 rounded-[14px] bg-gradient-to-br ${visual.gradient} text-white flex items-center justify-center shadow-md shrink-0 group-hover:scale-105 transition-transform`}
-                  >
-                    <CatIcon className="w-4 h-4" />
-                  </span>
-                </div>
-                <span className="mt-2.5 block font-mono text-2xl font-extrabold text-slate-900 tabular-nums">
+                <span
+                  className={`w-10 h-10 rounded-[14px] bg-gradient-to-br ${visual.gradient} text-white flex items-center justify-center shadow-md shrink-0 group-hover:scale-105 transition-transform`}
+                >
+                  <CatIcon className="w-4.5 h-4.5" />
+                </span>
+                <span className="mt-2.5 block w-full text-center text-lg sm:text-[19px] font-bold text-slate-900 leading-snug">
+                  {item.category}
+                </span>
+                <span className="mt-1.5 block font-mono text-2xl font-extrabold text-slate-900 tabular-nums">
                   {item.count}
                 </span>
-                <span className="mt-1.5 inline-flex items-center gap-1 text-[11px] text-[#0065A4] font-semibold group-hover:translate-x-0.5 transition-transform">
+                <span className="mt-1.5 inline-flex items-center justify-center gap-1 text-[11px] text-[#0065A4] font-semibold group-hover:translate-x-0.5 transition-transform">
                   Lihat daftar →
                 </span>
               </motion.button>
@@ -413,18 +441,18 @@ export const DashboardView: React.FC = () => {
               setActiveModule('project');
               setProjectSubTab('umand');
             }}
-            className="ios-glass group text-left px-4 py-4 hover:-translate-y-1 hover:bg-white/80 hover:shadow-[0_12px_30px_rgba(0,166,62,0.14)] transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00A63E]"
+            className="ios-glass group text-center px-4 py-4 flex flex-col items-center justify-center hover:-translate-y-1 hover:bg-white/80 hover:shadow-[0_12px_30px_rgba(0,166,62,0.14)] transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00A63E]"
           >
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-slate-600">Portal UMAN</span>
-              <span className="w-9 h-9 rounded-[14px] bg-gradient-to-br from-[#0065A4] to-[#00A63E] text-white flex items-center justify-center shadow-md shrink-0 group-hover:scale-105 transition-transform">
-                <FolderKanban className="w-4 h-4" />
-              </span>
-            </div>
-            <span className="mt-2.5 block font-mono text-2xl font-extrabold text-slate-900 tabular-nums">
+            <span className="w-10 h-10 rounded-[14px] bg-gradient-to-br from-[#0065A4] to-[#00A63E] text-white flex items-center justify-center shadow-md shrink-0 group-hover:scale-105 transition-transform">
+              <FolderKanban className="w-4.5 h-4.5" />
+            </span>
+            <span className="mt-2.5 block w-full text-center text-lg sm:text-[19px] font-bold text-slate-900 leading-snug">
+              Portal UMAN
+            </span>
+            <span className="mt-1.5 block font-mono text-2xl font-extrabold text-slate-900 tabular-nums">
               {umands.length}
             </span>
-            <span className="mt-1.5 inline-flex items-center gap-1 text-[11px] text-[#00A63E] font-semibold group-hover:translate-x-0.5 transition-transform">
+            <span className="mt-1.5 inline-flex items-center justify-center gap-1 text-[11px] text-[#00A63E] font-semibold group-hover:translate-x-0.5 transition-transform">
               Buka Portal UMAN →
             </span>
           </motion.button>
@@ -440,7 +468,7 @@ export const DashboardView: React.FC = () => {
           transition={{ duration: 0.38, delay: 0.16 }}
           className="lg:col-span-5 ios-glass p-5 sm:p-6 flex flex-col transition-shadow duration-200 hover:shadow-[0_14px_38px_rgba(0,101,164,0.12)]"
         >
-          <div className="flex items-center justify-between gap-2 pb-4 border-b border-slate-200/60">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-slate-200/60">
             <div className="flex items-center gap-2.5">
               <div className="w-9 h-9 rounded-[14px] bg-gradient-to-br from-amber-400 to-orange-500 text-white flex items-center justify-center shadow-md shadow-amber-500/20 shrink-0">
                 <BellRing className="w-4 h-4" />
@@ -449,25 +477,43 @@ export const DashboardView: React.FC = () => {
                 Notifikasi &amp; Peringatan Dini
               </h2>
             </div>
-            {canOpenTimesheets && (
-              <button
-                type="button"
-                onClick={() => setActiveModule('timesheets')}
-                className="text-xs font-semibold text-[#0065A4] hover:text-[#004E82] whitespace-nowrap shrink-0"
-              >
-                Timesheets →
-              </button>
-            )}
+            <div className="flex items-center gap-2">
+              {canFilterAllWarningUnits && stats.earlyWarningUnits.length > 0 && (
+                <select
+                  aria-label="Filter peringatan berdasarkan unit"
+                  value={warningUnitFilter}
+                  onChange={(e) => setWarningUnitFilter(e.target.value)}
+                  className="rounded-full border border-slate-200 bg-white/90 px-2.5 py-1 text-[11px] font-medium text-slate-700 focus:border-[#0065A4] focus:outline-none"
+                >
+                  <option value="ALL">Semua Unit</option>
+                  {stats.earlyWarningUnits.map((u) => (
+                    <option key={u} value={u}>
+                      {u}
+                    </option>
+                  ))}
+                </select>
+              )}
+              {canOpenTimesheets && (
+                <button
+                  type="button"
+                  onClick={() => setActiveModule('timesheets')}
+                  className="text-xs font-semibold text-[#0065A4] hover:text-[#004E82] whitespace-nowrap shrink-0"
+                >
+                  Timesheets →
+                </button>
+              )}
+            </div>
           </div>
 
           <div className="mt-3 space-y-2.5 flex-1 overflow-y-auto max-h-[380px] no-scrollbar pr-0.5">
             {stats.earlyWarnings.length === 0 ? (
               <div className="py-10 text-center text-sm text-slate-500">
-                Seluruh dokumen aktif berada dalam masa berlaku aman.
+                Seluruh dokumen aktif dalam cakupan Anda berada dalam masa berlaku aman.
               </div>
             ) : (
               stats.earlyWarnings.map(({ doc, health }) => {
                 const isRed = health.colorTone === 'red' || health.status === 'perlu_review';
+                const displayNumber = formatDisplayDocNumber(doc);
                 return (
                   <button
                     key={doc.id}
@@ -505,9 +551,13 @@ export const DashboardView: React.FC = () => {
                       {doc.title}
                     </p>
                     <div className="mt-0.5 flex items-center gap-2 text-xs text-slate-500">
-                      <span className="font-mono">{doc.docNumber}</span>
-                      <span aria-hidden="true">·</span>
-                      <span>Unit {doc.unit}</span>
+                      {displayNumber && (
+                        <>
+                          <span className="font-mono">{displayNumber}</span>
+                          <span aria-hidden="true">·</span>
+                        </>
+                      )}
+                      <span>{doc.unit}</span>
                     </div>
                   </button>
                 );

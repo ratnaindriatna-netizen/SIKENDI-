@@ -27,6 +27,8 @@ test('Phase 0-6: security_spec.md, firebase-blueprint.json, and firestore.rules 
     '/staff_directory/{userId}',
     '/portal_units/{unitId}',
     '/portal_documents/{docId}',
+    '/portal_notifications/{notifId}',
+    '/numbering_requests/{reqId}',
   ];
   for (const col of expectedCollections) {
     assert.ok(blueprint.firestore[col], `Blueprint missing collection ${col}`);
@@ -52,6 +54,10 @@ test('Dirty Dozen #1-#5: blocks unauthenticated access, unverified email spoofin
     rules.includes('get(acctPath).data.role == data.role'),
     'staff_directory must verify role against Admin-approved portal_accounts to prevent role escalation'
   );
+  assert.ok(
+    rules.includes('get(acctPath).data.managedUnits == data.managedUnits'),
+    'staff_directory must verify managedUnits against Admin-approved portal_accounts'
+  );
 });
 
 test('Dirty Dozen #6-#12: enforces strict hasOnly keys, ID regex, size bounds, immutable fields, server timestamps, terminal state locking, and array bounds', () => {
@@ -67,4 +73,23 @@ test('Dirty Dozen #6-#12: enforces strict hasOnly keys, ID regex, size bounds, i
   assert.ok(rules.includes('isNonTerminalContributorStage(incoming().stage)'), 'Non-admin contributors must not self-release or self-archive');
   assert.ok(rules.includes('listVal.size() <= maxItems'), 'Arrays must enforce strict upper bounds');
   assert.equal(rules.includes('password'), false, 'Firestore rules/schema must never accept password fields');
+});
+
+test('8-Point Security Rules: enforces unit scope, QR pre-numbering gate (Pedoman/Panduan/SK), and empty docNumber for Program Kerja/Laporan Evaluasi', () => {
+  assert.ok(rules.includes('function isUnitInStaffScope(targetUnit)'), 'Must define unit scope guard');
+  assert.ok(rules.includes('function isNoNumberCategory(cat)'), 'Must define no-number category guard');
+  assert.ok(rules.includes('function isPreNumberingCategory(cat)'), 'Must define pre-numbering category guard');
+  assert.ok(rules.includes('function hasIssuedNumberingRequest(data)'), 'Must enforce issued QR numbering request on Pedoman/Panduan/SK create');
+  assert.ok(
+    rules.includes("isNoNumberCategory(incoming().category) && incoming().docNumber == ''"),
+    'Program Kerja & Laporan Evaluasi must store empty docNumber'
+  );
+  assert.ok(
+    rules.includes("incoming().status != 'diterbitkan'\n              || ('issuedDocNumber' in incoming() && incoming().issuedDocNumber.size() >= 1)"),
+    'Admin QR issuing a numbering request must provide non-empty issuedDocNumber'
+  );
+  assert.ok(
+    rules.includes("incoming().status != 'ditolak'\n              || ('rejectionReason' in incoming() && incoming().rejectionReason.size() >= 1)"),
+    'Admin QR rejecting a numbering request must provide mandatory rejectionReason'
+  );
 });

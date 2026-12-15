@@ -14,6 +14,7 @@ import type {
   ManualSignatureBundle,
   ManualSignatureStatus,
   ManualSignerKey,
+  NumberingRequest,
   PedomanSubcategory,
   PortalNotification,
   QrTraining,
@@ -94,6 +95,34 @@ export const PEDOMAN_SUBCATEGORIES: PedomanSubcategory[] = [
 ];
 
 export const PENDING_DOC_NUMBER_LABEL = 'Menunggu Penomoran QR';
+export const VIEW_ONLY_OTHER_UNIT_LABEL = 'Hanya lihat · dokumen unit lain';
+
+/**
+ * Program Kerja dan Laporan Evaluasi tidak memakai Nomor Dokumen.
+ */
+export function categoryRequiresDocNumber(category?: DocumentCategory | null): boolean {
+  if (!category) return true;
+  return category !== 'Program Kerja' && category !== 'Laporan Evaluasi';
+}
+
+/**
+ * Pedoman, Panduan, dan SK (SK Tim) wajib Pengajuan Penomoran ke QR sebelum Input Dokumen.
+ */
+export function categoryRequiresPreNumbering(category?: DocumentCategory | null): boolean {
+  return category === 'Pedoman' || category === 'Panduan' || category === 'SK';
+}
+
+export function formatDisplayDocNumber(
+  doc: Pick<HospitalDocument, 'docNumber' | 'category'> &
+    Partial<Pick<HospitalDocument, 'spoData' | 'kebijakanData'>>
+): string {
+  if (!categoryRequiresDocNumber(doc.category)) {
+    return '';
+  }
+  const raw = (doc.docNumber ?? '').trim();
+  if (raw) return raw;
+  return PENDING_DOC_NUMBER_LABEL;
+}
 
 export interface DocumentWorkflowPolicy {
   category: DocumentCategory;
@@ -691,8 +720,12 @@ export function isOfficialRevisionDocNumber(value?: string | null): boolean {
  * ONLY when no official number has been assigned yet.
  */
 export function resolveCanonicalDocNumber(
-  doc: Pick<HospitalDocument, 'docNumber' | 'spoData' | 'kebijakanData'>
+  doc: Pick<HospitalDocument, 'docNumber' | 'spoData' | 'kebijakanData'> &
+    Partial<Pick<HospitalDocument, 'category'>>
 ): string {
+  if (doc.category && !categoryRequiresDocNumber(doc.category)) {
+    return '';
+  }
   if (isOfficialRevisionDocNumber(doc.docNumber)) {
     return doc.docNumber.trim();
   }
@@ -1214,6 +1247,49 @@ export function canEditUnit(user: UserAccount, unit: HospitalUnit): boolean {
   if (user.role === 'admin_qr') return true;
   if (isKanitUser(user)) return user.unit === unit;
   return false;
+}
+
+/**
+ * Aturan Unduh / Cetak Dokumen:
+ * - Admin QR & Direktur: dapat mengunduh dokumen seluruh unit.
+ * - Kanit: hanya dapat mengunduh dokumen milik unitnya sendiri.
+ * - Kadept & Kadiv: hanya dapat mengunduh dokumen pada unit dalam cakupan kelolaannya.
+ * - Dokumen unit lain untuk Kanit/Kadept/Kadiv: hanya pratinjau (View-Only), tidak boleh unduh/cetak.
+ */
+export function canDownloadDocument(
+  user: UserAccount | null | undefined,
+  doc: Pick<HospitalDocument, 'unit'> | null | undefined
+): boolean {
+  if (!user || !user.active || !doc) return false;
+  return isUnitInRoleScope(user, doc.unit);
+}
+
+/**
+ * Aturan visibilitas informasi Expired / Mendekati Expired / Perlu Review:
+ * Hanya unit terkait (Kanit = unit sendiri, Kadept/Kadiv = unit bawahan, Admin QR & Direktur = semua unit).
+ */
+export function canViewComplianceAlertForDocument(
+  user: UserAccount | null | undefined,
+  doc: Pick<HospitalDocument, 'unit'> | null | undefined
+): boolean {
+  if (!user || !user.active || !doc) return false;
+  return isUnitInRoleScope(user, doc.unit);
+}
+
+/**
+ * Hak melihat daftar Pengajuan Penomoran (Pedoman, Panduan, SK):
+ * - Admin QR & Direktur: melihat semua pengajuan.
+ * - Pemohon: melihat pengajuannya sendiri.
+ * - Kadept/Kadiv: melihat pengajuan pada unit dalam cakupan kelolaannya.
+ * - Kanit: melihat pengajuan miliknya atau unitnya.
+ */
+export function canViewNumberingRequest(
+  user: UserAccount | null | undefined,
+  req: Pick<NumberingRequest, 'unit' | 'requestedByUserId'>
+): boolean {
+  if (!user || !user.active) return false;
+  if (req.requestedByUserId === user.id) return true;
+  return isUnitInRoleScope(user, req.unit);
 }
 
 /**
@@ -2276,12 +2352,20 @@ function addDaysIso(baseIso: string, days: number): string {
   return shifted.toISOString().slice(0, 10);
 }
 
-function isWorkflowEventRelevantToRole(
+export function isWorkflowEventRelevantToRole(
   evt: WorkflowEventNotification,
   user: UserAccount
 ): boolean {
-  if (!isUnitInRoleScope(user, evt.unit)) return false;
+  if (!user.active) return false;
   const role = normalizeUserRole(user.role, user.positionLevel);
+  if (evt.recipientUserIds && evt.recipientUserIds.length > 0) {
+    if (evt.recipientUserIds.includes(user.id)) return true;
+  }
+  if (evt.recipientRoles && evt.recipientRoles.length > 0) {
+    if (!evt.recipientRoles.includes(role)) return false;
+    return isUnitInRoleScope(user, evt.unit);
+  }
+  if (!isUnitInRoleScope(user, evt.unit)) return false;
   if (role === 'admin_qr') {
     return (
       evt.eventType === 'entered_qr_review' ||
@@ -2289,23 +2373,43 @@ function isWorkflowEventRelevantToRole(
       evt.eventType === 'signed_uploaded' ||
       evt.eventType === 'cc_completed' ||
       evt.eventType === 'uman_recorded' ||
-      evt.eventType === 'document_released'
+      evt.eventType === 'document_released' ||
+      evt.eventType === 'doc_number_issued' ||
+      evt.eventType === 'numbering_requested' ||
+      evt.eventType === 'numbering_issued' ||
+      evt.eventType === 'numbering_rejected'
     );
   }
   if (role === 'direktur') {
     return true;
   }
-  if (role === 'kadep' || role === 'kadiv') {
+  if (role === 'kadep') {
     return (
       evt.eventType === 'submitted_to_approver' ||
       evt.eventType === 'submitted_to_kadep' ||
-      evt.eventType === 'submitted_to_kadiv' ||
       evt.eventType === 'approver_decided' ||
       evt.eventType === 'kadep_decided' ||
       evt.eventType === 'kadiv_decided' ||
       evt.eventType === 'qr_reviewed' ||
       evt.eventType === 'ready_to_print' ||
-      evt.eventType === 'document_released'
+      evt.eventType === 'document_released' ||
+      evt.eventType === 'doc_number_issued' ||
+      evt.eventType === 'numbering_issued' ||
+      evt.eventType === 'numbering_rejected'
+    );
+  }
+  if (role === 'kadiv') {
+    return (
+      evt.eventType === 'submitted_to_approver' ||
+      evt.eventType === 'submitted_to_kadiv' ||
+      evt.eventType === 'approver_decided' ||
+      evt.eventType === 'kadiv_decided' ||
+      evt.eventType === 'qr_reviewed' ||
+      evt.eventType === 'ready_to_print' ||
+      evt.eventType === 'document_released' ||
+      evt.eventType === 'doc_number_issued' ||
+      evt.eventType === 'numbering_issued' ||
+      evt.eventType === 'numbering_rejected'
     );
   }
   return (
@@ -2314,7 +2418,10 @@ function isWorkflowEventRelevantToRole(
     evt.eventType === 'kadiv_decided' ||
     evt.eventType === 'qr_reviewed' ||
     evt.eventType === 'ready_to_print' ||
-    evt.eventType === 'document_released'
+    evt.eventType === 'document_released' ||
+    evt.eventType === 'doc_number_issued' ||
+    evt.eventType === 'numbering_issued' ||
+    evt.eventType === 'numbering_rejected'
   );
 }
 
@@ -2335,7 +2442,11 @@ export function buildPortalNotifications(
   const userRole = user ? normalizeUserRole(user.role, user.positionLevel) : null;
 
   for (const evt of workflowEvents) {
-    if (!visibleDocIds.has(evt.docId)) continue;
+    const isNumberingEvent =
+      evt.eventType === 'numbering_requested' ||
+      evt.eventType === 'numbering_issued' ||
+      evt.eventType === 'numbering_rejected';
+    if (!isNumberingEvent && !visibleDocIds.has(evt.docId)) continue;
     if (user && !isWorkflowEventRelevantToRole(evt, user)) continue;
     alerts.push({
       id: evt.id,
@@ -2354,6 +2465,7 @@ export function buildPortalNotifications(
       eventType: evt.eventType,
       createdAt: evt.createdAt,
       isEventLog: true,
+      numberingRequestId: evt.numberingRequestId,
     });
   }
 
@@ -2785,7 +2897,9 @@ export interface RoleLeftNotificationItem {
   remainingLabel: string;
   timestamp: string;
   daysRemaining: number;
-  targetSubTab: 'files' | 'revisions' | 'approvals';
+  targetSubTab: 'files' | 'revisions' | 'approvals' | 'input';
+  numberingRequestId?: string;
+  isEventLog?: boolean;
 }
 
 export interface LoginNotificationSummary {
@@ -2805,7 +2919,7 @@ export interface LoginNotificationSummary {
   message: string;
 }
 
-function isUnitInRoleScope(user: UserAccount, unit: HospitalUnit): boolean {
+export function isUnitInRoleScope(user: UserAccount, unit: HospitalUnit): boolean {
   const role = normalizeUserRole(user.role, user.positionLevel);
   if (role === 'admin_qr' || role === 'direktur') return true;
   if (role === 'kadep' || role === 'kadiv') {
@@ -2850,22 +2964,151 @@ function isResubmittedAfterRevision(doc: HospitalDocument): boolean {
   );
 }
 
+function mapWorkflowEventToLeftItem(
+  evt: WorkflowEventNotification,
+  doc?: HospitalDocument
+): RoleLeftNotificationItem {
+  const docCategory: DocumentCategory = evt.docCategory ?? doc?.category ?? 'SPO';
+  const categoryLabel = getRegulationFolderLabel(docCategory);
+  const lowerTitle = `${evt.title} ${evt.badgeLabel}`.toLowerCase();
+  const isReturned =
+    lowerTitle.includes('revisi') ||
+    lowerTitle.includes('dikembalikan') ||
+    evt.eventType === 'numbering_rejected';
+  const isApproved =
+    evt.eventType === 'document_released' ||
+    evt.eventType === 'ready_to_print' ||
+    evt.eventType === 'doc_number_issued' ||
+    evt.eventType === 'numbering_issued' ||
+    (lowerTitle.includes('disetujui') && !isReturned);
+  const isAccRequest =
+    evt.eventType === 'submitted_to_approver' ||
+    evt.eventType === 'submitted_to_kadep' ||
+    evt.eventType === 'submitted_to_kadiv';
+
+  const eventType: RoleNotifEventType = isReturned
+    ? 'dikembalikan'
+    : isApproved
+    ? 'disetujui'
+    : isAccRequest
+    ? 'perlu_acc'
+    : 'masuk';
+
+  const tone: RoleNotifTone =
+    eventType === 'dikembalikan'
+      ? 'orange'
+      : eventType === 'disetujui'
+      ? 'green'
+      : 'blue';
+
+  const targetSubTab: RoleLeftNotificationItem['targetSubTab'] =
+    evt.targetAction === 'numbering_requests'
+      ? 'input'
+      : evt.targetAction === 'document_detail'
+      ? 'files'
+      : isReturned
+      ? 'revisions'
+      : 'approvals';
+
+  return {
+    id: `left-evt-${evt.id}`,
+    docId: evt.docId,
+    docNumber: evt.docNumber,
+    docTitle: evt.docTitle,
+    docCategory,
+    docCategoryLabel: categoryLabel,
+    unit: evt.unit,
+    kind: 'review',
+    eventType,
+    eventBadgeLabel: evt.badgeLabel,
+    tone,
+    severity: evt.severity,
+    soundType: evt.severity === 'critical' ? 'penting' : 'biasa',
+    isUrgentExpiry: false,
+    stageLabel: evt.badgeLabel,
+    statusLabel: evt.title,
+    notificationText: `${evt.title} · ${evt.unit} (Oleh ${evt.actorName})`,
+    actorName: evt.actorName,
+    noteSummary: evt.noteSummary ?? evt.description,
+    remainingLabel: formatWibDateTime(evt.createdAt),
+    timestamp: evt.createdAt,
+    daysRemaining: 0,
+    targetSubTab,
+    numberingRequestId: evt.numberingRequestId,
+    isEventLog: true,
+  };
+}
+
 export function buildRoleLeftNotifications(
   documents: HospitalDocument[],
   user: UserAccount | null | undefined,
-  referenceDate: Date = new Date()
+  referenceDate: Date = new Date(),
+  workflowEvents: WorkflowEventNotification[] = [],
+  numberingRequests: NumberingRequest[] = []
 ): RoleLeftNotificationItem[] {
   if (!user || !user.active) return [];
 
   const role = normalizeUserRole(user.role, user.positionLevel);
   const items: RoleLeftNotificationItem[] = [];
   const seenEventIds = new Set<string>();
+  const docsById = new Map(documents.map((d) => [d.id, d]));
 
   const pushUnique = (item: RoleLeftNotificationItem) => {
     if (seenEventIds.has(item.id)) return;
     seenEventIds.add(item.id);
     items.push(item);
   };
+
+  // 0. Real-time persisted workflow & numbering events (never collide across consecutive submissions)
+  for (const evt of workflowEvents) {
+    if (!isWorkflowEventRelevantToRole(evt, user)) continue;
+    // Do not echo the actor's own outgoing action back unless it's a formal release/number issuance
+    if (
+      evt.actorId &&
+      evt.actorId === user.id &&
+      evt.eventType !== 'document_released' &&
+      evt.eventType !== 'doc_number_issued' &&
+      evt.eventType !== 'numbering_issued'
+    ) {
+      continue;
+    }
+    const linkedDoc = docsById.get(evt.docId);
+    pushUnique(mapWorkflowEventToLeftItem(evt, linkedDoc));
+  }
+
+  // 0b. Active pending numbering requests for Admin QR (so pending requests remain visible across reloads)
+  if (role === 'admin_qr') {
+    for (const req of numberingRequests) {
+      if (req.status !== 'menunggu') continue;
+      const catLabel = getRegulationFolderLabel(req.category);
+      pushUnique({
+        id: `left-numreq-${req.id}`,
+        docId: req.id,
+        docNumber: 'Menunggu penomoran',
+        docTitle: req.title,
+        docCategory: req.category,
+        docCategoryLabel: catLabel,
+        unit: req.unit,
+        kind: 'review',
+        eventType: 'masuk',
+        eventBadgeLabel: 'Pengajuan Nomor',
+        tone: 'blue',
+        severity: 'warning',
+        soundType: 'biasa',
+        isUrgentExpiry: false,
+        stageLabel: 'Pengajuan Penomoran QR',
+        statusLabel: 'Menunggu penomoran dari QR',
+        notificationText: `Pengajuan penomoran masuk: ${req.title}, ${catLabel} · ${req.unit}, dari ${req.requestedByName}`,
+        actorName: req.requestedByName,
+        noteSummary: req.notes || undefined,
+        remainingLabel: formatWibDateTime(req.requestedAt),
+        timestamp: req.requestedAt,
+        daysRemaining: 0,
+        targetSubTab: 'input',
+        numberingRequestId: req.id,
+      });
+    }
+  }
 
   for (const doc of documents) {
     if (doc.stage === 'archived') continue;
@@ -3428,6 +3671,11 @@ export function buildRoleLeftNotifications(
   };
 
   return items.sort((a, b) => {
+    if (a.isEventLog && !b.isEventLog) return -1;
+    if (!a.isEventLog && b.isEventLog) return 1;
+    if (a.isEventLog && b.isEventLog) {
+      return compareTimestampsDesc(a.timestamp, b.timestamp);
+    }
     const sevDiff = severityRank[a.severity] - severityRank[b.severity];
     if (sevDiff !== 0) return sevDiff;
     return a.daysRemaining - b.daysRemaining;

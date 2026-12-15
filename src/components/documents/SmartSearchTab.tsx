@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   CheckCircle2,
   FileSearch,
+  Lock,
   RotateCcw,
   Search,
 } from 'lucide-react';
@@ -13,8 +14,11 @@ import {
 } from '../../types/qr';
 import {
   analyzeDocumentHealth,
+  canDownloadDocument,
+  formatDisplayDocNumber,
   getDocumentCategoryLabel,
   searchControlledDocuments,
+  VIEW_ONLY_OTHER_UNIT_LABEL,
 } from '../../utils/documentLogic';
 import { DocumentDetailModal } from './DocumentDetailModal';
 import { PdfPreviewModal } from './PdfPreviewModal';
@@ -30,7 +34,7 @@ const QUICK_DOCUMENT_FILTERS = [
 ];
 
 export const SmartSearchTab: React.FC = () => {
-  const { visibleDocuments: documents, allUnits, recordDocumentAccess } = useAppStore();
+  const { currentUser, visibleDocuments: documents, allUnits, recordDocumentAccess } = useAppStore();
   const [query, setQuery] = useState('');
   const [unitFilter, setUnitFilter] = useState<HospitalUnit | 'ALL'>('ALL');
   const [categoryFilter, setCategoryFilter] = useState<DocumentCategory | 'ALL'>('ALL');
@@ -196,6 +200,8 @@ export const SmartSearchTab: React.FC = () => {
           <div className="divide-y divide-slate-100">
             {matchedDocuments.map((doc) => {
               const health = analyzeDocumentHealth(doc);
+              const allowDownload = canDownloadDocument(currentUser, doc);
+              const displayDocNumber = formatDisplayDocNumber(doc);
               return (
                 <div key={doc.id} className="py-4 first:pt-1 last:pb-1 space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -203,8 +209,12 @@ export const SmartSearchTab: React.FC = () => {
                       <span className="font-semibold text-[#0065A4]">
                         {getDocumentCategoryLabel(doc.category)}
                       </span>
-                      <span aria-hidden="true">·</span>
-                      <span className="font-mono">{doc.docNumber}</span>
+                      {displayDocNumber && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-mono">{displayDocNumber}</span>
+                        </>
+                      )}
                       <span aria-hidden="true">·</span>
                       <span>Unit {doc.unit}</span>
                     </div>
@@ -241,8 +251,14 @@ export const SmartSearchTab: React.FC = () => {
                       }}
                       className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white/85 px-3.5 py-1.5 text-xs font-semibold text-slate-800 hover:border-[#0065A4] hover:text-[#0065A4] transition-colors"
                     >
-                      Buka Detail &amp; Unduh
+                      {allowDownload ? 'Buka Detail & Unduh' : 'Buka Detail'}
                     </button>
+                    {!allowDownload && (
+                      <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-800">
+                        <Lock className="w-3 h-3 shrink-0" />
+                        <span>{VIEW_ONLY_OTHER_UNIT_LABEL}</span>
+                      </span>
+                    )}
                   </div>
                 </div>
               );

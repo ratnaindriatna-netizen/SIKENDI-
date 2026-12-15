@@ -10,9 +10,13 @@ import {
   sanitizeFirestoreId,
   saveFirestoreAccount,
   saveFirestoreDocumentMetadata,
+  saveFirestoreNotification,
+  saveFirestoreNumberingRequest,
   saveFirestoreUnit,
   signInWithFirebaseGoogle,
   signOutFirebase,
+  subscribeFirestoreNotifications,
+  subscribeFirestoreNumberingRequests,
 } from '../firebase';
 import type {
   AccreditationItem,
@@ -31,6 +35,8 @@ import type {
   ManualSignatureStatus,
   ManualSignerKey,
   NotificationSeverity,
+  NumberingRequest,
+  NumberingRequestCategory,
   PokjaFileRecord,
   ProjectSubTab,
   QrTraining,
@@ -65,6 +71,7 @@ import { createMhknPenomoranDocuments } from '../data/mhknMasterPenomoranData';
 import {
   DIREKTUR_READONLY_MESSAGE,
   PENDING_DOC_NUMBER_LABEL,
+  VIEW_ONLY_OTHER_UNIT_LABEL,
   analyzeDocumentHealth,
   applyEvaluationDecision,
   areAllManualSignaturesVerified,
@@ -74,6 +81,7 @@ import {
   canApproveKadep,
   canApproveKadiv,
   canCreateRegulation,
+  canDownloadDocument,
   canFinalizeDocumentRelease,
   canInputForUnit,
   canManageCopyStamps,
@@ -83,6 +91,8 @@ import {
   canManageRevisionHistory,
   canUploadSignedPackage,
   canViewDocument,
+  categoryRequiresDocNumber,
+  categoryRequiresPreNumbering,
   createDefaultManualSignatures,
   diffRevisionHistoryChanges,
   extractSequenceFromDocNumber,
@@ -177,6 +187,7 @@ export type DocBinarySlot =
 interface PersistedState {
   users: UserAccount[];
   documents: HospitalDocument[];
+  numberingRequests: NumberingRequest[];
   masterUnits: UnitMasterEntry[];
   pokjaFiles: PokjaFileRecord[];
   umands: UmandRecord[];
@@ -208,6 +219,7 @@ export interface CreateDocumentInput {
   additionalNotes?: string;
   tags: string[];
   manualDocNumber?: string;
+  numberingRequestId?: string;
   revisionNumber?: string;
   externalLink?: string;
   documentDate?: string;
@@ -259,6 +271,7 @@ interface AppStoreValue {
   users: UserAccount[];
   documents: HospitalDocument[];
   visibleDocuments: HospitalDocument[];
+  numberingRequests: NumberingRequest[];
   masterUnits: UnitMasterEntry[];
   allUnits: HospitalUnit[];
   pokjaFiles: PokjaFileRecord[];
@@ -312,6 +325,23 @@ interface AppStoreValue {
   logout: () => void;
 
   createDocument: (input: CreateDocumentInput) => { ok: boolean; doc?: HospitalDocument; error?: string };
+
+  submitNumberingRequest: (input: {
+    category: NumberingRequestCategory;
+    title: string;
+    unit: HospitalUnit;
+    notes: string;
+  }) => { ok: boolean; request?: NumberingRequest; error?: string };
+
+  issueNumberingRequest: (
+    requestId: string,
+    issuedDocNumber: string
+  ) => { ok: boolean; error?: string };
+
+  rejectNumberingRequest: (
+    requestId: string,
+    rejectionReason: string
+  ) => { ok: boolean; error?: string };
 
   updateDocument: (
     docId: string,
@@ -763,6 +793,9 @@ function loadInitialState(): PersistedState {
         return {
           users: migratedUsers,
           documents: normalizedDocs,
+          numberingRequests: Array.isArray(parsed.numberingRequests)
+            ? parsed.numberingRequests
+            : [],
           masterUnits:
             Array.isArray(parsed.masterUnits) && parsed.masterUnits.length > 0
               ? parsed.masterUnits
@@ -808,6 +841,7 @@ function loadInitialState(): PersistedState {
   return {
     users: createSeedUsers().map((u) => sealUserAccountCredentials(u)),
     documents: mergeMhknPenomoranDataset(createSeedDocuments().map(normalizeDocument)),
+    numberingRequests: [],
     masterUnits: DEFAULT_MASTER_UNITS,
     pokjaFiles: [],
     umands: createSeedUmands(),
@@ -893,32 +927,51 @@ function makeAccountAuditEntry(params: {
   };
 }
 
+let workflowEventSeq = 0;
+
 function makeWorkflowEvent(params: {
   eventType: WorkflowEventType;
-  doc: Pick<HospitalDocument, 'id' | 'docNumber' | 'title' | 'unit'>;
+  doc: Pick<HospitalDocument, 'id' | 'docNumber' | 'title' | 'unit'> &
+    Partial<Pick<HospitalDocument, 'category'>>;
   actorName: string;
+  actorId?: string;
   badgeLabel: string;
   title: string;
   description: string;
+  noteSummary?: string;
   severity: NotificationSeverity;
-  targetAction: 'document_detail' | 'approval_queue';
+  targetAction: 'document_detail' | 'approval_queue' | 'numbering_requests';
   timestamp?: string;
+  recipientRoles?: UserRole[];
+  recipientUserIds?: string[];
+  numberingRequestId?: string;
 }): WorkflowEventNotification {
-  return {
-    id: `wf-${params.eventType}-${params.doc.id}-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+  workflowEventSeq += 1;
+  const evt: WorkflowEventNotification = {
+    id: `wf-${params.eventType}-${params.doc.id}-${Date.now()}-${workflowEventSeq}-${Math.random().toString(36).slice(2, 6)}`,
     eventType: params.eventType,
     docId: params.doc.id,
     docNumber: params.doc.docNumber,
     docTitle: params.doc.title,
+    docCategory: params.doc.category,
     unit: params.doc.unit,
     actorName: params.actorName,
+    actorId: params.actorId,
     badgeLabel: params.badgeLabel,
     title: params.title,
     description: params.description,
+    noteSummary: params.noteSummary,
     severity: params.severity,
     targetAction: params.targetAction,
     createdAt: params.timestamp ?? currentUtcTimestamp(),
+    recipientRoles: params.recipientRoles,
+    recipientUserIds: params.recipientUserIds,
+    numberingRequestId: params.numberingRequestId,
   };
+  if (auth.currentUser) {
+    void saveFirestoreNotification(evt).catch(() => {});
+  }
+  return evt;
 }
 
 /** Strips large inline base64 strings (>180 KB) before writing localStorage; binaries live in IndexedDB vault. */
@@ -986,6 +1039,107 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       // Ignore storage quota overflow (large binaries remain persisted in IndexedDB vault)
     }
   }, [state]);
+
+  // Cross-tab real-time sync so incoming documents, notifications, and numbering requests never get stuck across tabs
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key !== STORAGE_KEY || !event.newValue) return;
+      try {
+        const parsed = JSON.parse(event.newValue) as Partial<PersistedState>;
+        setState((prev) => {
+          const nextNotifs = Array.isArray(parsed.workflowNotifications)
+            ? parsed.workflowNotifications
+            : prev.workflowNotifications;
+          const nextNumReqs = Array.isArray(parsed.numberingRequests)
+            ? parsed.numberingRequests
+            : prev.numberingRequests;
+          const nextDocs = Array.isArray(parsed.documents)
+            ? parsed.documents
+            : prev.documents;
+          return {
+            ...prev,
+            documents: nextDocs,
+            numberingRequests: nextNumReqs,
+            workflowNotifications: nextNotifs,
+          };
+        });
+      } catch {
+        // Ignore malformed cross-tab snapshot
+      }
+    };
+    window.addEventListener('storage', handleStorage);
+    return () => window.removeEventListener('storage', handleStorage);
+  }, []);
+
+  // Real-time Firestore subscriptions for notifications & numbering requests when signed in via Firebase
+  const activeSubUser = state.users.find((u) => u.id === state.activeUserId) ?? null;
+  const currentUserRole = activeSubUser?.role;
+  const currentUserUnit = activeSubUser?.unit || '';
+  const currentUserManagedUnitsKey = (activeSubUser?.managedUnits || []).join('|');
+
+  useEffect(() => {
+    if (!isFirebaseAuthenticated || !auth.currentUser || !currentUserRole) return;
+    const subScope = {
+      isAdmin: firebaseAdminRef.current || currentUserRole === 'admin_qr',
+      role: currentUserRole,
+      unit: currentUserUnit,
+      managedUnits: currentUserManagedUnitsKey
+        ? currentUserManagedUnitsKey.split('|').filter(Boolean)
+        : undefined,
+    };
+    const unsubNotifs = subscribeFirestoreNotifications(subScope, (remoteEvents) => {
+      if (remoteEvents.length === 0) return;
+      setState((prev) => {
+        const mergedMap = new Map<string, WorkflowEventNotification>();
+        for (const item of remoteEvents) {
+          mergedMap.set(item.id, item);
+        }
+        for (const item of prev.workflowNotifications) {
+          if (!mergedMap.has(item.id)) {
+            mergedMap.set(item.id, item);
+          }
+        }
+        const merged = Array.from(mergedMap.values())
+          .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))
+          .slice(0, 120);
+        return {
+          ...prev,
+          workflowNotifications: merged,
+        };
+      });
+    });
+
+    const unsubNumReqs = subscribeFirestoreNumberingRequests(subScope, (remoteReqs) => {
+      if (remoteReqs.length === 0) return;
+      setState((prev) => {
+        const mergedMap = new Map<string, NumberingRequest>();
+        for (const req of prev.numberingRequests) {
+          mergedMap.set(req.id, req);
+        }
+        for (const req of remoteReqs) {
+          mergedMap.set(req.id, req);
+        }
+        const merged = Array.from(mergedMap.values()).sort((a, b) =>
+          (b.requestedAt || '').localeCompare(a.requestedAt || '')
+        );
+        return {
+          ...prev,
+          numberingRequests: merged,
+        };
+      });
+    });
+
+    return () => {
+      unsubNotifs();
+      unsubNumReqs();
+    };
+  }, [
+    isFirebaseAuthenticated,
+    currentUserRole,
+    currentUserUnit,
+    currentUserManagedUnitsKey,
+  ]);
 
   // Hydrate permanently stored Google Apps Script sync config from server file storage
   // so Web App URL, Drive Folder ID, and Spreadsheet ID survive refresh, logout, and storage reset.
@@ -1811,11 +1965,83 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const effectiveBase = input.effectiveDate || input.documentDate || currentWibToday();
       const year = Number(effectiveBase.slice(0, 4)) || Number(currentWibToday().slice(0, 4));
 
-      // Poin 4: HANYA Admin QR yang berwenang menetapkan nomor dokumen resmi
+      // Poin 8: Program Kerja & Laporan Evaluasi TIDAK menggunakan Nomor Dokumen
+      // Poin 7: Pedoman, Panduan, dan SK wajib memiliki Pengajuan Penomoran yang sudah diterbitkan QR (terkunci)
+      // Poin 4 (sebelumnya): HANYA Admin QR yang berwenang menetapkan nomor dokumen resmi secara langsung
+      const requiresDocNumber = categoryRequiresDocNumber(input.category);
+      const requiresPreNumbering = categoryRequiresPreNumbering(input.category);
       const canSetOfficialNumber = canManageDocNumber(currentUser);
-      let docNumber = PENDING_DOC_NUMBER_LABEL;
+      let docNumber = requiresDocNumber ? PENDING_DOC_NUMBER_LABEL : '';
       let sequenceNumber = 0;
-      if (canSetOfficialNumber) {
+      let linkedNumberingRequest: NumberingRequest | undefined;
+
+      if (!requiresDocNumber) {
+        docNumber = '';
+        sequenceNumber = 0;
+      } else if (requiresPreNumbering) {
+        if (input.numberingRequestId) {
+          linkedNumberingRequest = state.numberingRequests.find(
+            (r) => r.id === input.numberingRequestId
+          );
+          if (
+            !linkedNumberingRequest ||
+            linkedNumberingRequest.status !== 'diterbitkan' ||
+            !linkedNumberingRequest.issuedDocNumber?.trim()
+          ) {
+            const error =
+              'Menunggu penomoran dari QR. Pengajuan penomoran belum diterbitkan oleh Departemen QR.';
+            addToast({
+              type: 'warning',
+              title: 'Menunggu penomoran dari QR',
+              description: error,
+            });
+            return { ok: false, error };
+          }
+          if (linkedNumberingRequest.category !== input.category) {
+            const error = `Pengajuan penomoran yang dipilih untuk kategori ${linkedNumberingRequest.category}, tidak cocok dengan ${input.category}.`;
+            addToast({ type: 'warning', title: 'Kategori Pengajuan Tidak Cocok', description: error });
+            return { ok: false, error };
+          }
+          if (linkedNumberingRequest.usedDocumentId) {
+            const error = 'Nomor dari pengajuan penomoran ini sudah digunakan pada dokumen lain.';
+            addToast({ type: 'warning', title: 'Nomor Sudah Digunakan', description: error });
+            return { ok: false, error };
+          }
+          docNumber =
+            canSetOfficialNumber && input.manualDocNumber?.trim()
+              ? input.manualDocNumber.trim()
+              : linkedNumberingRequest.issuedDocNumber.trim();
+          sequenceNumber = extractSequenceFromDocNumber(docNumber) ?? 0;
+        } else if (canSetOfficialNumber) {
+          if (
+            input.manualDocNumber?.trim() &&
+            isDuplicateDocumentNumber(state.documents, input.manualDocNumber.trim())
+          ) {
+            const error = `Nomor Dokumen "${input.manualDocNumber.trim()}" sudah terdaftar pada dokumen lain. Gunakan nomor unik.`;
+            addToast({ type: 'warning', title: 'Nomor Dokumen Duplikat', description: error });
+            return { ok: false, error };
+          }
+          const generated = getNextDocumentNumber(
+            state.documents,
+            input.category,
+            input.unit,
+            year,
+            input.manualDocNumber,
+            state.masterUnits
+          );
+          docNumber = generated.docNumber;
+          sequenceNumber = generated.sequenceNumber;
+        } else {
+          const error =
+            'Menunggu penomoran dari QR. Untuk Pedoman, Panduan, dan SK, ajukan penomoran ke Departemen QR terlebih dahulu sebelum Input Dokumen.';
+          addToast({
+            type: 'warning',
+            title: 'Menunggu penomoran dari QR',
+            description: error,
+          });
+          return { ok: false, error };
+        }
+      } else if (canSetOfficialNumber) {
         if (
           input.manualDocNumber?.trim() &&
           isDuplicateDocumentNumber(state.documents, input.manualDocNumber.trim())
@@ -1948,6 +2174,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         id: `doc-${Date.now()}`,
         docNumber,
         sequenceNumber,
+        numberingRequestId: linkedNumberingRequest?.id,
         title: cleanTitle,
         category: input.category,
         documentSubcategory: input.documentSubcategory?.trim() || undefined,
@@ -2083,6 +2310,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               : 'submitted_to_kadep',
             doc: newDoc,
             actorName: currentUser.name,
+            actorId: currentUser.id,
             badgeLabel: isDirectToQr
               ? 'Masuk Review QR'
               : isDirectToKadiv
@@ -2093,7 +2321,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               : isDirectToKadiv
               ? `Dokumen Menunggu Persetujuan Kadiv: ${newDoc.title}`
               : `Dokumen Menunggu Persetujuan Kadep: ${newDoc.title}`,
-            description: `${currentUser.name} (${getRoleDisplayLabel(currentUser.role)}) mengajukan ${categoryLabel} Unit ${newDoc.unit} ke ${stageDestinationLabel}.`,
+            description: `${currentUser.name} (${getRoleDisplayLabel(currentUser.role)}) mengajukan ${categoryLabel} ${newDoc.unit} ke ${stageDestinationLabel}.`,
             severity: 'info',
             targetAction: 'approval_queue',
             timestamp: nowLabel,
@@ -2117,21 +2345,33 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             })
           : null;
 
+      const updatedNumberingRequest = linkedNumberingRequest
+        ? { ...linkedNumberingRequest, usedDocumentId: newDoc.id }
+        : undefined;
+
       setState((prev) => ({
         ...prev,
         documents: [newDoc, ...prev.documents],
+        numberingRequests: updatedNumberingRequest
+          ? prev.numberingRequests.map((r) =>
+              r.id === updatedNumberingRequest.id ? updatedNumberingRequest : r
+            )
+          : prev.numberingRequests,
         auditLogs: [
           ...(revisionAuditEntry ? [revisionAuditEntry] : []),
           auditEntry,
           ...prev.auditLogs,
         ].slice(0, 300),
         workflowNotifications: newNotif
-          ? [newNotif, ...prev.workflowNotifications].slice(0, 80)
+          ? [newNotif, ...prev.workflowNotifications].slice(0, 120)
           : prev.workflowNotifications,
       }));
 
       if (auth.currentUser) {
         void saveFirestoreDocumentMetadata(newDoc, firebaseAdminRef.current).catch(() => {});
+        if (updatedNumberingRequest) {
+          void saveFirestoreNumberingRequest(updatedNumberingRequest).catch(() => {});
+        }
       }
 
       addToast({
@@ -2143,12 +2383,294 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           : isDirectToKadiv
           ? 'Diajukan ke Proses Persetujuan Kadiv'
           : 'Diajukan ke Proses Persetujuan Kadep',
-        description: `${newDoc.title} — ${newDoc.docNumber}`,
+        description: newDoc.docNumber ? `${newDoc.title} — ${newDoc.docNumber}` : newDoc.title,
       });
 
       return { ok: true, doc: newDoc };
     },
-    [state.documents, state.users, state.masterUnits, currentUser, addToast]
+    [state.documents, state.users, state.masterUnits, state.numberingRequests, currentUser, addToast, guardDirekturMutation]
+  );
+
+  // Poin 7: Pengajuan Penomoran Pedoman, Panduan, dan SK ke Departemen QR
+  const submitNumberingRequest: AppStoreValue['submitNumberingRequest'] = useCallback(
+    (input) => {
+      if (!currentUser || guardDirekturMutation()) {
+        return { ok: false, error: 'Anda tidak memiliki izin mengajukan penomoran.' };
+      }
+      if (!canCreateRegulation(currentUser) || !canInputForUnit(currentUser, input.unit)) {
+        const error = `Anda tidak berwenang mengajukan penomoran untuk ${input.unit}.`;
+        addToast({ type: 'warning', title: 'Akses Ditolak', description: error });
+        return { ok: false, error };
+      }
+      const cleanTitle = input.title.trim();
+      if (!cleanTitle) {
+        const error = 'Judul dokumen wajib diisi pada pengajuan penomoran.';
+        addToast({ type: 'warning', title: 'Judul Wajib Diisi', description: error });
+        return { ok: false, error };
+      }
+      const nowLabel = currentUtcTimestamp();
+      const newRequest: NumberingRequest = {
+        id: `numreq-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        category: input.category,
+        title: cleanTitle,
+        unit: input.unit,
+        notes: input.notes.trim(),
+        status: 'menunggu',
+        requestedByUserId: currentUser.id,
+        requestedByName: currentUser.name,
+        requestedByRole: currentUser.role,
+        requestedAt: nowLabel,
+      };
+      const catLabel = getDocumentCategoryLabel(input.category);
+      const notif = makeWorkflowEvent({
+        eventType: 'numbering_requested',
+        doc: {
+          id: newRequest.id,
+          docNumber: 'Menunggu penomoran',
+          title: cleanTitle,
+          unit: input.unit,
+          category: input.category,
+        },
+        actorName: currentUser.name,
+        actorId: currentUser.id,
+        badgeLabel: 'Pengajuan Penomoran',
+        title: `Pengajuan Penomoran ${catLabel}: ${cleanTitle}`,
+        description: `${currentUser.name} mengajukan penomoran resmi ${catLabel} untuk ${input.unit}.${
+          newRequest.notes ? ` Catatan: ${newRequest.notes}` : ''
+        }`,
+        noteSummary: newRequest.notes || undefined,
+        severity: 'warning',
+        targetAction: 'numbering_requests',
+        timestamp: nowLabel,
+        recipientRoles: ['admin_qr'],
+        numberingRequestId: newRequest.id,
+      });
+
+      const auditEntry = makeAuditEntry({
+        doc: {
+          id: newRequest.id,
+          docNumber: 'Menunggu penomoran',
+          title: `[Pengajuan Nomor] ${cleanTitle}`,
+          unit: input.unit,
+        },
+        actor: currentUser,
+        action: 'create',
+        timestamp: nowLabel,
+        previousStatus: 'Baru',
+        newStatus: 'Menunggu Penomoran QR',
+        details: `${currentUser.name} mengajukan penomoran ${catLabel} untuk ${input.unit} pada ${formatWibDateTime(nowLabel)}.${
+          newRequest.notes ? ` Keterangan: ${newRequest.notes}` : ''
+        }`,
+      });
+
+      setState((prev) => ({
+        ...prev,
+        numberingRequests: [newRequest, ...prev.numberingRequests],
+        auditLogs: [auditEntry, ...prev.auditLogs].slice(0, 300),
+        workflowNotifications: [notif, ...prev.workflowNotifications].slice(0, 120),
+      }));
+
+      if (auth.currentUser) {
+        void saveFirestoreNumberingRequest(newRequest).catch(() => {});
+      }
+
+      addToast({
+        type: 'success',
+        title: 'Pengajuan Penomoran Terkirim ke QR',
+        description: `Status: Menunggu penomoran dari QR untuk ${catLabel} "${cleanTitle}".`,
+      });
+      return { ok: true, request: newRequest };
+    },
+    [currentUser, addToast, guardDirekturMutation]
+  );
+
+  const issueNumberingRequest: AppStoreValue['issueNumberingRequest'] = useCallback(
+    (requestId, issuedDocNumber) => {
+      if (!currentUser || !canManageDocNumber(currentUser)) {
+        const error = 'Hanya Admin Departemen QR yang berwenang menerbitkan Nomor Dokumen.';
+        addToast({ type: 'warning', title: 'Khusus Admin QR', description: error });
+        return { ok: false, error };
+      }
+      const cleanNumber = issuedDocNumber.trim();
+      if (!cleanNumber) {
+        const error = 'Nomor Dokumen resmi tidak boleh kosong.';
+        addToast({ type: 'warning', title: 'Nomor Wajib Diisi', description: error });
+        return { ok: false, error };
+      }
+      const targetReq = state.numberingRequests.find((r) => r.id === requestId);
+      if (!targetReq) {
+        return { ok: false, error: 'Pengajuan penomoran tidak ditemukan.' };
+      }
+      if (
+        isDuplicateDocumentNumber(state.documents, cleanNumber) ||
+        state.numberingRequests.some(
+          (r) =>
+            r.id !== requestId &&
+            r.status === 'diterbitkan' &&
+            r.issuedDocNumber?.trim().toLowerCase() === cleanNumber.toLowerCase()
+        )
+      ) {
+        const error = `Nomor Dokumen "${cleanNumber}" sudah terdaftar pada dokumen atau pengajuan lain.`;
+        addToast({ type: 'warning', title: 'Nomor Dokumen Duplikat', description: error });
+        return { ok: false, error };
+      }
+
+      const nowLabel = currentUtcTimestamp();
+      const updatedReq: NumberingRequest = {
+        ...targetReq,
+        status: 'diterbitkan',
+        issuedDocNumber: cleanNumber,
+        rejectionReason: undefined,
+        processedByUserId: currentUser.id,
+        processedByName: currentUser.name,
+        processedAt: nowLabel,
+      };
+      const catLabel = getDocumentCategoryLabel(targetReq.category);
+      const notif = makeWorkflowEvent({
+        eventType: 'numbering_issued',
+        doc: {
+          id: updatedReq.id,
+          docNumber: cleanNumber,
+          title: updatedReq.title,
+          unit: updatedReq.unit,
+          category: updatedReq.category,
+        },
+        actorName: currentUser.name,
+        actorId: currentUser.id,
+        badgeLabel: 'Nomor Diterbitkan QR',
+        title: `Nomor ${catLabel} Diterbitkan: ${cleanNumber}`,
+        description: `Admin QR menerbitkan nomor resmi ${cleanNumber} untuk "${updatedReq.title}" (${updatedReq.unit}). Silakan lanjutkan Input Dokumen.`,
+        noteSummary: `Nomor resmi: ${cleanNumber}`,
+        severity: 'info',
+        targetAction: 'numbering_requests',
+        timestamp: nowLabel,
+        recipientUserIds: [updatedReq.requestedByUserId],
+        numberingRequestId: updatedReq.id,
+      });
+
+      const auditEntry = makeAuditEntry({
+        doc: {
+          id: updatedReq.id,
+          docNumber: cleanNumber,
+          title: `[Terbit Nomor] ${updatedReq.title}`,
+          unit: updatedReq.unit,
+        },
+        actor: currentUser,
+        action: 'approval',
+        timestamp: nowLabel,
+        previousStatus: 'Menunggu Penomoran QR',
+        newStatus: `Diterbitkan (${cleanNumber})`,
+        details: `Admin QR (${currentUser.name}) menerbitkan nomor resmi ${cleanNumber} untuk pengajuan ${catLabel} "${updatedReq.title}" (${updatedReq.unit}) pada ${formatWibDateTime(nowLabel)}.`,
+      });
+
+      setState((prev) => ({
+        ...prev,
+        numberingRequests: prev.numberingRequests.map((r) =>
+          r.id === requestId ? updatedReq : r
+        ),
+        auditLogs: [auditEntry, ...prev.auditLogs].slice(0, 300),
+        workflowNotifications: [notif, ...prev.workflowNotifications].slice(0, 120),
+      }));
+
+      if (auth.currentUser) {
+        void saveFirestoreNumberingRequest(updatedReq).catch(() => {});
+      }
+
+      addToast({
+        type: 'success',
+        title: 'Nomor Dokumen Resmi Diterbitkan',
+        description: `${cleanNumber} diterbitkan untuk "${updatedReq.title}". Pemohon telah diberi notifikasi.`,
+      });
+      return { ok: true };
+    },
+    [currentUser, state.documents, state.numberingRequests, addToast]
+  );
+
+  const rejectNumberingRequest: AppStoreValue['rejectNumberingRequest'] = useCallback(
+    (requestId, rejectionReason) => {
+      if (!currentUser || !canManageDocNumber(currentUser)) {
+        const error = 'Hanya Admin Departemen QR yang berwenang menolak pengajuan penomoran.';
+        addToast({ type: 'warning', title: 'Khusus Admin QR', description: error });
+        return { ok: false, error };
+      }
+      const cleanReason = rejectionReason.trim();
+      if (!cleanReason) {
+        const error = 'Alasan penolakan wajib diisi.';
+        addToast({ type: 'warning', title: 'Alasan Wajib Diisi', description: error });
+        return { ok: false, error };
+      }
+      const targetReq = state.numberingRequests.find((r) => r.id === requestId);
+      if (!targetReq) {
+        return { ok: false, error: 'Pengajuan penomoran tidak ditemukan.' };
+      }
+      const nowLabel = currentUtcTimestamp();
+      const updatedReq: NumberingRequest = {
+        ...targetReq,
+        status: 'ditolak',
+        rejectionReason: cleanReason,
+        processedByUserId: currentUser.id,
+        processedByName: currentUser.name,
+        processedAt: nowLabel,
+      };
+      const catLabel = getDocumentCategoryLabel(targetReq.category);
+      const notif = makeWorkflowEvent({
+        eventType: 'numbering_rejected',
+        doc: {
+          id: updatedReq.id,
+          docNumber: 'Ditolak QR',
+          title: updatedReq.title,
+          unit: updatedReq.unit,
+          category: updatedReq.category,
+        },
+        actorName: currentUser.name,
+        actorId: currentUser.id,
+        badgeLabel: 'Pengajuan Ditolak',
+        title: `Pengajuan Penomoran Ditolak: ${updatedReq.title}`,
+        description: `Admin QR menolak pengajuan penomoran ${catLabel} (${updatedReq.unit}). Alasan: ${cleanReason}`,
+        noteSummary: cleanReason,
+        severity: 'warning',
+        targetAction: 'numbering_requests',
+        timestamp: nowLabel,
+        recipientUserIds: [updatedReq.requestedByUserId],
+        numberingRequestId: updatedReq.id,
+      });
+
+      const auditEntry = makeAuditEntry({
+        doc: {
+          id: updatedReq.id,
+          docNumber: 'Ditolak QR',
+          title: `[Tolak Nomor] ${updatedReq.title}`,
+          unit: updatedReq.unit,
+        },
+        actor: currentUser,
+        action: 'status_change',
+        timestamp: nowLabel,
+        previousStatus: 'Menunggu Penomoran QR',
+        newStatus: 'Ditolak',
+        details: `Admin QR (${currentUser.name}) menolak pengajuan penomoran ${catLabel} "${updatedReq.title}" (${updatedReq.unit}) pada ${formatWibDateTime(nowLabel)}. Alasan: ${cleanReason}`,
+      });
+
+      setState((prev) => ({
+        ...prev,
+        numberingRequests: prev.numberingRequests.map((r) =>
+          r.id === requestId ? updatedReq : r
+        ),
+        auditLogs: [auditEntry, ...prev.auditLogs].slice(0, 300),
+        workflowNotifications: [notif, ...prev.workflowNotifications].slice(0, 120),
+      }));
+
+      if (auth.currentUser) {
+        void saveFirestoreNumberingRequest(updatedReq).catch(() => {});
+      }
+
+      addToast({
+        type: 'info',
+        title: 'Pengajuan Penomoran Ditolak',
+        description: `Alasan penolakan telah dikirim ke ${updatedReq.requestedByName}.`,
+      });
+      return { ok: true };
+    },
+    [currentUser, state.numberingRequests, addToast]
   );
 
   const updateDocument: AppStoreValue['updateDocument'] = useCallback(
@@ -3281,6 +3803,26 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             auditEntry,
             ...prev.auditLogs,
           ].slice(0, 300),
+          workflowNotifications:
+            prevDocNumber !== cleanNumber
+              ? [
+                  makeWorkflowEvent({
+                    eventType: 'doc_number_issued',
+                    doc: { ...doc, docNumber: cleanNumber },
+                    actorName: currentUser.name,
+                    actorId: currentUser.id,
+                    badgeLabel: 'Nomor Resmi Terbit',
+                    title: `Nomor Dokumen Ditetapkan: ${cleanNumber}`,
+                    description: `Admin QR menetapkan nomor resmi ${cleanNumber} (Rev. ${nextRevNum}) untuk "${doc.title}" (${doc.unit}).`,
+                    noteSummary: `Nomor: ${cleanNumber}`,
+                    severity: 'info',
+                    targetAction: 'document_detail',
+                    timestamp: nowLabel,
+                    recipientUserIds: doc.createdByUserId ? [doc.createdByUserId] : undefined,
+                  }),
+                  ...prev.workflowNotifications,
+                ].slice(0, 120)
+              : prev.workflowNotifications,
         };
       });
 
@@ -5151,13 +5693,19 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         const target = prev.documents.find((d) => d.id === docId);
         if (!target) return prev;
 
+        // Poin 3: Blokir unduhan untuk dokumen unit lain di luar cakupan role (Kanit/Kadept/Kadiv)
+        if (action === 'download' && !canDownloadDocument(currentUser, target)) {
+          return prev;
+        }
+
         const controlCopyAction: 'view' | 'download' = action === 'download' ? 'download' : 'view';
+        const numberLabel = target.docNumber ? `${target.docNumber} ` : '';
         const auditDetails =
           action === 'download'
-            ? `Mengunduh berkas dokumen ${target.docNumber} (${target.version}).`
+            ? `Mengunduh berkas dokumen ${numberLabel}(${target.version}) pada ${formatWibDateTime(nowLabel)}.`
             : action === 'preview'
-            ? `Membuka pratinjau PDF in-browser untuk ${target.docNumber} (${target.signedPdfFileName || target.pdfFileName || target.fileName}).`
-            : `Membuka detail dokumen ${target.docNumber} pada direktori Unit ${target.unit}.`;
+            ? `Membuka pratinjau PDF in-browser untuk ${numberLabel}(${target.signedPdfFileName || target.pdfFileName || target.fileName}).`
+            : `Membuka detail dokumen ${numberLabel}pada direktori ${target.unit}.`;
 
         const auditEntry = makeAuditEntry({
           doc: target,
@@ -6054,6 +6602,11 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
       const target = state.documents.find((d) => d.id === docId);
       if (!target) return { ok: false, error: 'Dokumen tidak ditemukan.' };
+      if (!canDownloadDocument(currentUser, target)) {
+        const error = VIEW_ONLY_OTHER_UNIT_LABEL;
+        addToast({ type: 'warning', title: error, description: 'Dokumen di luar cakupan unduh Anda.' });
+        return { ok: false, error };
+      }
       if (!getDocumentWorkflowPolicy(target.category).requiresControlCopy) {
         const error = `Uncontrolled Copy (UNCC) hanya berlaku untuk kategori SPO dan Kebijakan, tidak untuk ${target.category}.`;
         addToast({ type: 'warning', title: 'Tidak Berlaku untuk Kategori Ini', description: error });
@@ -7397,6 +7950,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     setState((prev) => ({
       users: prev.users,
       documents: mergeMhknPenomoranDataset(createSeedDocuments().map(normalizeDocument)),
+      numberingRequests: [],
       masterUnits: DEFAULT_MASTER_UNITS,
       pokjaFiles: [],
       umands: createSeedUmands(),
@@ -7423,6 +7977,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     users: state.users,
     documents: state.documents,
     visibleDocuments,
+    numberingRequests: state.numberingRequests,
     masterUnits: state.masterUnits,
     allUnits,
     pokjaFiles: state.pokjaFiles,
@@ -7465,6 +8020,9 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     isFirebaseAuthenticated,
     logout,
     createDocument,
+    submitNumberingRequest,
+    issueNumberingRequest,
+    rejectNumberingRequest,
     updateDocument,
     updateOfficialSpoMeta,
     kanitReviseDocument,

@@ -122,6 +122,10 @@ export const NotificationCenterDrawer: React.FC<NotificationCenterDrawerProps> =
   const handleOpenAlert = (notif: PortalNotification) => {
     markNotificationRead(notif.id);
     onClose();
+    if (notif.targetAction === 'numbering_requests') {
+      jumpToDocuments('input');
+      return;
+    }
     if (notif.targetAction === 'approval_queue') {
       jumpToDocuments('approvals');
       return;
@@ -360,7 +364,7 @@ export const NotificationCenterDrawer: React.FC<NotificationCenterDrawerProps> =
                       </button>
 
                       <p className="font-mono text-[11px] text-[#5B6B80] truncate">
-                        {notif.docNumber} · Unit {notif.unit}
+                        {notif.docNumber ? `${notif.docNumber} · ` : ''}Unit {notif.unit}
                       </p>
 
                       <div className="pt-1.5 flex items-center justify-between gap-2">
@@ -369,7 +373,9 @@ export const NotificationCenterDrawer: React.FC<NotificationCenterDrawerProps> =
                           onClick={() => handleOpenAlert(notif)}
                           className="text-xs font-semibold text-[#0065A4] hover:text-[#004E82] transition-colors whitespace-nowrap"
                         >
-                          {notif.targetAction === 'approval_queue'
+                          {notif.targetAction === 'numbering_requests'
+                            ? 'Buka Pengajuan Penomoran →'
+                            : notif.targetAction === 'approval_queue'
                             ? 'Buka Antrean Approval →'
                             : 'Buka Dokumen →'}
                         </button>
