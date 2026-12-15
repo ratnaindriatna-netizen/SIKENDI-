@@ -1527,6 +1527,8 @@ export const SpoBuilderForm: React.FC<SpoBuilderFormProps> = ({
                           <div
                             className="relative"
                             title={REVISION_DOC_NUMBER_LOCKED_TOOLTIP}
+                            onMouseEnter={() => setRevisionLockTip(REVISION_DOC_NUMBER_LOCKED_TOOLTIP)}
+                            onMouseLeave={() => setRevisionLockTip(null)}
                             onClick={() => setRevisionLockTip(REVISION_DOC_NUMBER_LOCKED_TOOLTIP)}
                           >
                             <input
@@ -1598,6 +1600,12 @@ export const SpoBuilderForm: React.FC<SpoBuilderFormProps> = ({
                                 ? 'Minimal 1 baris riwayat perubahan'
                                 : 'Hapus baris riwayat'
                             }
+                            onMouseEnter={() => {
+                              if (rowDeleteLockedByQr) {
+                                setRevisionLockTip(REVISION_ROW_DELETE_LOCKED_TOOLTIP);
+                              }
+                            }}
+                            onMouseLeave={() => setRevisionLockTip(null)}
                             onClick={() => {
                               if (rowDeleteLockedByQr) {
                                 setRevisionLockTip(REVISION_ROW_DELETE_LOCKED_TOOLTIP);

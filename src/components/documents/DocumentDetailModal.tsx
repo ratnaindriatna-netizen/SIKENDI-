@@ -1524,7 +1524,7 @@ export const DocumentDetailModal: React.FC<DocumentDetailModalProps> = ({
                           {doc.spoData.revisionHistory.map((row, i) => (
                             <tr key={row.id || i}>
                               <td className="py-2 px-3 font-mono font-semibold text-slate-800">
-                                {row.docNumber}
+                                {row.docNumber?.trim() || 'Menunggu penomoran QR'}
                               </td>
                               <td className="py-2 px-3 font-mono text-slate-600">
                                 {row.revisionNumber}
