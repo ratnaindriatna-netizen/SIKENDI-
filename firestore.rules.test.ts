@@ -29,6 +29,8 @@ test('Phase 0-6: security_spec.md, firebase-blueprint.json, and firestore.rules 
     '/portal_documents/{docId}',
     '/portal_notifications/{notifId}',
     '/numbering_requests/{reqId}',
+    '/document_reviews/{reviewId}',
+    '/portal_settings/{settingId}',
   ];
   for (const col of expectedCollections) {
     assert.ok(blueprint.firestore[col], `Blueprint missing collection ${col}`);
@@ -91,5 +93,17 @@ test('8-Point Security Rules: enforces unit scope, QR pre-numbering gate (Pedoma
   assert.ok(
     rules.includes("incoming().status != 'ditolak'\n              || ('rejectionReason' in incoming() && incoming().rejectionReason.size() >= 1)"),
     'Admin QR rejecting a numbering request must provide mandatory rejectionReason'
+  );
+  assert.ok(
+    rules.includes('function isValidDocumentReview(data, reviewId)'),
+    'Must enforce strict schema blueprint on document_reviews'
+  );
+  assert.ok(
+    rules.includes('function isValidPortalSetting(data, settingId)'),
+    'Must enforce strict schema blueprint on portal_settings'
+  );
+  assert.ok(
+    rules.includes("data.socializationStatus in ['belum_disosialisasikan', 'menunggu_sosialisasi', 'sosialisasi_selesai']"),
+    'Must validate socializationStatus enum on portal_documents'
   );
 });

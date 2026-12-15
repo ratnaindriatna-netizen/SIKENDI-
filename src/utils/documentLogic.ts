@@ -771,8 +771,24 @@ export function recommendNextDocNumberFromMaster(params: {
     inspectCandidate(doc.docNumber, doc.category, doc.unit, doc.sequenceNumber);
   }
   for (const rec of MHKN_PENOMORAN_RECORDS) {
-    const recCat = (rec.category as DocumentCategory) || undefined;
-    inspectCandidate(rec.docNumber, recCat, rec.unit);
+    const primaryNum = (rec.newDocNumber || rec.oldDocNumber || rec.mhgNumber || '').trim();
+    if (!primaryNum) continue;
+    const upperNum = primaryNum.toUpperCase();
+    const inferredCat: DocumentCategory | undefined = upperNum.includes('/SPO/')
+      ? 'SPO'
+      : upperNum.includes('/KEB/')
+      ? 'Kebijakan'
+      : upperNum.includes('/PED/')
+      ? 'Pedoman'
+      : upperNum.includes('/PND/')
+      ? 'Panduan'
+      : upperNum.includes('/SK/') || upperNum.startsWith('SK-')
+      ? 'SK'
+      : undefined;
+    inspectCandidate(primaryNum, inferredCat, rec.departmentRaw);
+    if (rec.oldDocNumber && rec.oldDocNumber !== primaryNum) {
+      inspectCandidate(rec.oldDocNumber, inferredCat, rec.departmentRaw);
+    }
   }
   for (const req of numberingRequests) {
     inspectCandidate(req.issuedDocNumber, req.category, req.unit);

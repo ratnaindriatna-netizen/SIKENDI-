@@ -403,11 +403,7 @@ export function getAllAvailableUnits(
   for (const doc of documents) {
     const clean = (doc.unit ?? '').trim();
     if (!clean) continue;
-    // Skip if already represented by an active canonical unit or alias
-    const alreadyCovered = ordered.some((existing) =>
-      areUnitsEquivalent(existing, clean, masterUnits)
-    );
-    if (!alreadyCovered && !seenLower.has(clean.toLowerCase())) {
+    if (!seenLower.has(clean.toLowerCase())) {
       seenLower.add(clean.toLowerCase());
       ordered.push(clean);
     }

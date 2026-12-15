@@ -61,7 +61,7 @@ export const MasterDataLegacyPdfManager: React.FC<MasterDataLegacyPdfManagerProp
   const masterDocs = useMemo(() => {
     const q = search.trim().toLowerCase();
     return documents.filter((doc) => {
-      if (doc.isObsolete || doc.stage === 'archived') return false;
+      if (doc.stage === 'archived') return false;
       const hasPdf = Boolean(
         doc.hasUploadedPdf ||
           doc.pdfFileBase64 ||
@@ -87,7 +87,7 @@ export const MasterDataLegacyPdfManager: React.FC<MasterDataLegacyPdfManagerProp
     let missingPdf = 0;
     let incompleteDate = 0;
     for (const d of documents) {
-      if (d.isObsolete || d.stage === 'archived') continue;
+      if (d.stage === 'archived') continue;
       const pdfOk = Boolean(
         d.hasUploadedPdf ||
           d.pdfFileBase64 ||

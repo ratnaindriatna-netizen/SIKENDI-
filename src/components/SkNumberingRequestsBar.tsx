@@ -72,6 +72,7 @@ export const SkNumberingRequestsBar: React.FC<SkNumberingRequestsBarProps> = ({
   const visibleRequests = useMemo(() => {
     const filtered = numberingRequests.filter((req) => {
       if (isAdminQr || currentUser?.role === 'direktur') return true;
+      if (!currentUser) return false;
       return isUnitInRoleScope(currentUser, req.unit);
     });
     const getOrder = (r: NumberingRequest) => {
@@ -99,22 +100,22 @@ export const SkNumberingRequestsBar: React.FC<SkNumberingRequestsBarProps> = ({
   const displayed = compact ? visibleRequests.slice(0, 6) : visibleRequests;
 
   const getRecommendation = (req: NumberingRequest) =>
-    recommendNextDocNumberFromMaster(
-      req.category,
-      req.unit,
+    recommendNextDocNumberFromMaster({
       documents,
       numberingRequests,
-      masterUnits
-    );
+      category: req.category,
+      unit: req.unit,
+      masterUnits,
+    });
 
   const handleIssue = (req: NumberingRequest) => {
     const rec = getRecommendation(req);
-    const value = (draftNumbers[req.id] ?? rec.recommended).trim();
+    const value = (draftNumbers[req.id] ?? rec.recommendedNumber).trim();
     if (!value) {
       setErrorById((prev) => ({ ...prev, [req.id]: 'Nomor SK wajib diisi.' }));
       return;
     }
-    if (isDuplicateDocumentNumber(value, documents, undefined, numberingRequests)) {
+    if (isDuplicateDocumentNumber(documents, value, undefined, numberingRequests, req.id)) {
       setErrorById((prev) => ({
         ...prev,
         [req.id]: `Nomor "${value}" sudah digunakan pada Master Data / dokumen aktif. Gunakan nomor lain.`,
@@ -181,10 +182,10 @@ export const SkNumberingRequestsBar: React.FC<SkNumberingRequestsBarProps> = ({
           {displayed.map((req) => {
             const badge = getRequestBadge(req);
             const rec = req.status === 'menunggu' ? getRecommendation(req) : null;
-            const currentInput = draftNumbers[req.id] ?? rec?.recommended ?? '';
+            const currentInput = draftNumbers[req.id] ?? rec?.recommendedNumber ?? '';
             const isDup =
               req.status === 'menunggu' && currentInput.trim()
-                ? isDuplicateDocumentNumber(currentInput, documents, undefined, numberingRequests)
+                ? isDuplicateDocumentNumber(documents, currentInput, undefined, numberingRequests, req.id)
                 : false;
             const patternCheck =
               req.status === 'menunggu' && currentInput.trim()
@@ -237,12 +238,12 @@ export const SkNumberingRequestsBar: React.FC<SkNumberingRequestsBarProps> = ({
                         <Sparkles className="w-3.5 h-3.5 text-[#0065A4]" />
                         <span>
                           Rekomendasi Master Data:{' '}
-                          <strong className="font-mono">{rec.recommended}</strong>
+                          <strong className="font-mono">{rec.recommendedNumber}</strong>
                         </span>
                       </span>
                       <span className="text-slate-500">
                         Nomor terakhir:{' '}
-                        <strong className="font-mono">{rec.lastUsed || 'Belum ada'}</strong>
+                        <strong className="font-mono">{rec.lastMasterNumber || 'Belum ada'}</strong>
                       </span>
                     </div>
 
@@ -269,7 +270,7 @@ export const SkNumberingRequestsBar: React.FC<SkNumberingRequestsBarProps> = ({
                         <button
                           type="button"
                           onClick={() =>
-                            setDraftNumbers((prev) => ({ ...prev, [req.id]: rec.recommended }))
+                            setDraftNumbers((prev) => ({ ...prev, [req.id]: rec.recommendedNumber }))
                           }
                           className="rounded-full border border-[#0065A4]/30 bg-white px-3 py-1.5 text-[11px] font-semibold text-[#004E82] hover:bg-[#0065A4]/10"
                         >

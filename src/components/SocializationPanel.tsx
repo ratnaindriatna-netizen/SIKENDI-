@@ -19,7 +19,7 @@ import {
   getDocumentWorkflowPolicy,
   isUnitInRoleScope,
 } from '../utils/documentLogic';
-import { currentWibToday, formatWibDateOnly } from '../utils/wibTime';
+import { formatWibDateOnly, getWibDateKey } from '../utils/wibTime';
 
 interface SocializationPanelProps {
   compact?: boolean;
@@ -63,6 +63,7 @@ export const SocializationPanel: React.FC<SocializationPanelProps> = ({
     submitDocumentSocialization,
     updateSocializationByQr,
     jumpToDocuments,
+    jumpToProject,
   } = useAppStore();
 
   const isAdminQr = currentUser?.role === 'admin_qr';
@@ -73,7 +74,7 @@ export const SocializationPanel: React.FC<SocializationPanelProps> = ({
 
   // Kanit Socialization Modal state
   const [activeKanitDoc, setActiveKanitDoc] = useState<HospitalDocument | null>(null);
-  const [socDate, setSocDate] = useState(currentWibToday());
+  const [socDate, setSocDate] = useState(getWibDateKey());
   const [socMethod, setSocMethod] = useState('Rapat Unit & Briefing Tim');
   const [socTarget, setSocTarget] = useState('');
   const [socMaterial, setSocMaterial] = useState('');
@@ -96,17 +97,17 @@ export const SocializationPanel: React.FC<SocializationPanelProps> = ({
   const eligibleDocs = useMemo(() => {
     return documents
       .filter((doc) => {
-        if (doc.isObsolete || doc.stage === 'archived') return false;
+        if (doc.stage === 'archived') return false;
         const policy = getDocumentWorkflowPolicy(doc.category);
         if (!policy.requiresSocialization) return false;
         // Released or in final stages
         const isFinalStage =
           doc.stage === 'evaluation' ||
-          doc.stage === 'pending_verification' ||
           doc.stage === 'ready_to_print' ||
           doc.socializationStatus === 'menunggu_sosialisasi';
         if (!isFinalStage) return false;
         if (isAdminQr || isDirektur) return true;
+        if (!currentUser) return false;
         return isUnitInRoleScope(currentUser, doc.unit);
       })
       .sort((a, b) => {
@@ -157,7 +158,7 @@ export const SocializationPanel: React.FC<SocializationPanelProps> = ({
 
   const openKanitForm = (doc: HospitalDocument) => {
     setActiveKanitDoc(doc);
-    setSocDate(currentWibToday());
+    setSocDate(getWibDateKey());
     setSocMethod('Rapat Unit & Briefing Tim');
     setSocTarget(`Seluruh Staf Unit ${doc.unit}`);
     setSocMaterial(`Sosialisasi isi dan implementasi ${doc.category} "${doc.title}"`);
@@ -192,7 +193,7 @@ export const SocializationPanel: React.FC<SocializationPanelProps> = ({
 
   const openQrEditModal = (doc: HospitalDocument) => {
     setEditingQrDoc(doc);
-    setQrEditDate(doc.socializationRecord?.socializationDate || doc.socializedAt?.slice(0, 10) || currentWibToday());
+    setQrEditDate(doc.socializationRecord?.socializationDate || doc.socializedAt?.slice(0, 10) || getWibDateKey());
     setQrEditMethod(doc.socializationRecord?.method || 'Rapat Unit & Briefing Tim');
     setQrEditTarget(doc.socializationRecord?.targetAudience || `Seluruh Staf Unit ${doc.unit}`);
     setQrEditMaterial(doc.socializationRecord?.materialSummary || '');
@@ -627,7 +628,7 @@ export const SocializationPanel: React.FC<SocializationPanelProps> = ({
                         {(linkedUmand || st === 'sosialisasi_selesai') && (
                           <button
                             type="button"
-                            onClick={() => jumpToDocuments('umand')}
+                            onClick={() => jumpToProject('umand')}
                             className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100"
                           >
                             <ExternalLink className="w-3 h-3" />

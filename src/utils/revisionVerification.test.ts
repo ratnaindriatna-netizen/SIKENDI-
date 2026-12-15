@@ -1589,7 +1589,11 @@ test('Master Penomoran MHKN dataset, Excel Master (.xlsx) builder, and Admin & G
   let releasedCount = 0;
   for (const d of docs) {
     assert.ok(d.title.trim().length > 0, `Doc ${d.id} must have non-empty title`);
-    assert.ok(d.docNumber.trim().length > 0, `Doc ${d.id} must have non-empty docNumber`);
+    if (d.category === 'Program Kerja' || d.category === 'Laporan Evaluasi') {
+      assert.equal(d.docNumber.trim(), '', `Annual doc ${d.id} (${d.category}) must have empty docNumber`);
+    } else {
+      assert.ok(d.docNumber.trim().length > 0, `Doc ${d.id} must have non-empty docNumber`);
+    }
     assert.ok(officialUnitSet.has(d.unit), `Doc ${d.id} unit "${d.unit}" must be in OFFICIAL_UNIT_NAMES`);
     assert.ok(Array.isArray(d.tags) && d.tags.length > 0, `Doc ${d.id} must have searchable tags`);
     if (d.stage === 'evaluation') releasedCount++;
@@ -2413,6 +2417,184 @@ test('8-Poin Revisi SIKENDI: Poin 7 & 8 (Pengajuan Penomoran QR untuk Pedoman/Pa
   assert.equal(resolveCanonicalDocNumber(progKerjaDoc), '', 'resolveCanonicalDocNumber must return empty string for Program Kerja');
   assert.equal(resolveCanonicalDocNumber(lapEvalDoc), '', 'resolveCanonicalDocNumber must return empty string for Laporan Evaluasi');
 });
+
+test('Prompt Final SIKENDI: Masa Berlaku 3 Tahun, Review Tahunan, Dokumen Tahunan, Penomoran Master Data, Hapus UNCC, Unit Ancillary (6), Notifikasi & Sosialisasi', async () => {
+  const {
+    calculateThreeYearExpiryDate,
+    calculateNextAnnualReviewDate,
+    analyzeDocumentHealth,
+    isAnnualCycleCategory,
+    recommendNextDocNumberFromMaster,
+    isDuplicateDocumentNumber,
+    validateDocNumberPattern,
+    getDocumentWorkflowPolicy,
+    getReleaseMilestones,
+    isUnitInRoleScope,
+    buildPortalNotifications,
+  } = await import('./documentLogic');
+  const {
+    DEFAULT_MASTER_UNITS,
+    getDivisionUnits,
+    areUnitsEquivalent,
+    resolveCanonicalUnitName,
+  } = await import('../data/masterData');
+
+  // 1. Strict 3-year expiry from effectiveDate + missing effectiveDate -> data_belum_lengkap
+  assert.equal(calculateThreeYearExpiryDate('2024-03-15'), '2027-03-15');
+  assert.equal(calculateThreeYearExpiryDate(''), '');
+  assert.equal(calculateNextAnnualReviewDate('2024-03-15'), '2025-03-15');
+  assert.equal(calculateNextAnnualReviewDate('2024-03-15', '2025-04-01'), '2026-04-01');
+
+  const incompleteDoc = makeDraftKebijakanDoc({
+    id: 'doc-incomplete',
+    stage: 'evaluation',
+    category: 'SPO',
+    effectiveDate: '',
+    expiryDate: '',
+    lastReviewedAt: '',
+  });
+  const incompleteHealth = analyzeDocumentHealth(incompleteDoc, new Date('2026-06-15T05:00:00.000Z'));
+  assert.equal(incompleteHealth.status, 'data_belum_lengkap');
+
+  // 2. Configurable nearExpiryDays (e.g. 60 days vs 120 days)
+  const nearExpDoc = makeDraftKebijakanDoc({
+    id: 'doc-nearexp',
+    stage: 'evaluation',
+    category: 'SPO',
+    effectiveDate: '2023-09-15',
+    expiryDate: '2026-09-15', // 92 days from 2026-06-15
+    lastReviewedAt: '2026-06-01',
+  });
+  const health60 = analyzeDocumentHealth(nearExpDoc, new Date('2026-06-15T05:00:00.000Z'), 60);
+  const health120 = analyzeDocumentHealth(nearExpDoc, new Date('2026-06-15T05:00:00.000Z'), 120);
+  assert.equal(health60.status, 'berlaku');
+  assert.equal(health120.status, 'mendekati_expired');
+
+  // 3. Annual cycle categories (Program Kerja & Laporan Evaluasi) -> no 3-year expiry, menunggu_pembaruan when past year
+  assert.equal(isAnnualCycleCategory('Program Kerja'), true);
+  assert.equal(isAnnualCycleCategory('Laporan Evaluasi'), true);
+  assert.equal(isAnnualCycleCategory('SPO'), false);
+
+  const oldProgKerja = makeDraftKebijakanDoc({
+    id: 'doc-pk-2024',
+    stage: 'evaluation',
+    category: 'Program Kerja',
+    docNumber: '',
+    documentYear: 2024,
+    effectiveDate: '2024-01-10',
+    expiryDate: '',
+  });
+  const pkHealth = analyzeDocumentHealth(oldProgKerja, new Date('2026-06-15T05:00:00.000Z'));
+  assert.equal(pkHealth.status, 'menunggu_pembaruan');
+
+  // 4. Master Data numbering recommendation, duplicate detection (including numberingRequests), pattern validation
+  const existingDocs = [
+    makeDraftKebijakanDoc({
+      id: 'd-spo-1',
+      category: 'SPO',
+      unit: 'IGD',
+      docNumber: '001/SPO/IGD/MHKN/2026',
+    }),
+    makeDraftKebijakanDoc({
+      id: 'd-spo-2',
+      category: 'SPO',
+      unit: 'IGD',
+      docNumber: '002/SPO/IGD/MHKN/2026',
+    }),
+  ];
+  const pendingSkReqs = [
+    {
+      id: 'req-sk-1',
+      category: 'Pedoman' as const,
+      title: 'Pedoman IGD',
+      unit: 'IGD' as const,
+      notes: '',
+      status: 'diterbitkan' as const,
+      requestedByUserId: 'u1',
+      requestedByName: 'Kanit IGD',
+      requestedByRole: 'kanit' as const,
+      requestedAt: '2026-01-10T04:00:00.000Z',
+      issuedDocNumber: '003/SPO/IGD/MHKN/2026',
+    },
+  ];
+  const rec = recommendNextDocNumberFromMaster({
+    documents: existingDocs,
+    numberingRequests: pendingSkReqs,
+    category: 'SPO',
+    unit: 'IGD',
+    year: 2026,
+  });
+  assert.ok(rec.recommendedNumber.includes('/SPO/IGD/MHKN/2026'));
+  assert.equal(isDuplicateDocumentNumber(existingDocs, '003/SPO/IGD/MHKN/2026', undefined, pendingSkReqs), true);
+  assert.equal(isDuplicateDocumentNumber(existingDocs, rec.recommendedNumber, undefined, pendingSkReqs), false);
+  assert.equal(validateDocNumberPattern('004/SPO/IGD/MHKN/2026', 'SPO').valid, true);
+  assert.equal(Boolean(validateDocNumberPattern('INVALID', 'SPO').warning), true);
+
+  // 5. UNCC removed from workflow policy & milestones while CC preserved
+  const spoPolicy = getDocumentWorkflowPolicy('SPO');
+  assert.equal(spoPolicy.requiresControlCopy, true);
+  assert.equal(spoPolicy.workflowSummary.toLowerCase().includes('uncc'), false);
+  const milestones = getReleaseMilestones(nearExpDoc, undefined);
+  assert.ok(milestones.some((m) => m.label === 'Pemberian Copy (CC)'));
+  assert.equal(milestones.some((m) => m.label.toLowerCase().includes('uncc')), false);
+
+  // 6. All 6 Ancillary units grouped under Ancillary + alias resolution + multi-unit scope
+  const ancillaryUnits = getDivisionUnits('Ancillary', DEFAULT_MASTER_UNITS);
+  const ancillaryNames = ancillaryUnits.map((u) => u.name);
+  assert.equal(ancillaryNames.length, 6);
+  for (const expectedUnit of [
+    'Farmasi',
+    'Laboratorium',
+    'Radiologi',
+    'Rehabilitasi Medik',
+    'Nutrition & Dietetic',
+    'Rekam Medis',
+  ]) {
+    assert.ok(ancillaryNames.includes(expectedUnit), `Ancillary division must include ${expectedUnit}`);
+  }
+  assert.equal(areUnitsEquivalent('Fisioterapi', 'Rehabilitasi Medik', DEFAULT_MASTER_UNITS), true);
+  assert.equal(areUnitsEquivalent('Gizi', 'Nutrition & Dietetic', DEFAULT_MASTER_UNITS), true);
+  assert.equal(resolveCanonicalUnitName('Fisioterapi', DEFAULT_MASTER_UNITS), 'Rehabilitasi Medik');
+
+  const ancillaryKadiv: UserAccount = {
+    ...makeActor('kadiv'),
+    id: 'u-ancillary',
+    unit: 'Farmasi',
+    managedUnits: ancillaryNames,
+  };
+  assert.equal(isUnitInRoleScope(ancillaryKadiv, 'Laboratorium'), true);
+  assert.equal(isUnitInRoleScope(ancillaryKadiv, 'Fisioterapi' as UserAccount['unit']), true);
+  assert.equal(isUnitInRoleScope(ancillaryKadiv, 'IGD'), false);
+
+  // 7. Socialization & Review notifications routed with targetAction
+  const kanitIgd: UserAccount = { ...makeActor('kanit'), id: 'u-kanit-igd', unit: 'IGD', managedUnits: undefined };
+  const socEvent = {
+    id: 'evt-soc-1',
+    eventType: 'socialization_requested' as const,
+    docId: 'doc-nearexp',
+    docNumber: '001/SPO/IGD/MHKN/2023',
+    docTitle: 'SPO Triase IGD',
+    docCategory: 'SPO' as const,
+    unit: 'IGD' as const,
+    actorName: 'Admin QR',
+    badgeLabel: 'Permintaan Sosialisasi',
+    title: 'Dokumen memerlukan sosialisasi',
+    description: 'Harap lakukan sosialisasi unit',
+    severity: 'warning' as const,
+    targetAction: 'socialization' as const,
+    createdAt: '2026-06-15T04:00:00.000Z',
+    recipientRoles: ['kanit' as const],
+  };
+  const portalNotifs = buildPortalNotifications(
+    [nearExpDoc],
+    new Date('2026-06-15T05:00:00.000Z'),
+    [socEvent],
+    kanitIgd,
+    120
+  );
+  assert.ok(portalNotifs.some((n) => n.targetAction === 'socialization'));
+});
+
 
 
 

@@ -307,21 +307,26 @@ export type DocumentReviewOutcome =
 export interface DocumentReviewRecord {
   id: string;
   docId: string;
-  docNumber: string;
-  docTitle: string;
-  unit: HospitalUnit;
-  category: DocumentCategory;
-  effectiveDate: string;
+  docNumber?: string;
+  docTitle?: string;
+  unit?: HospitalUnit;
+  category?: DocumentCategory;
+  effectiveDate?: string;
   reviewYear: number;
   reviewDate: string;
-  conditionSuitability: string;
-  regulationSuitability: string;
+  reviewedAt?: string;
+  conditionSuitability?: string;
+  regulationSuitability?: string;
+  matchesCurrentCondition?: boolean;
+  matchesLatestRegulation?: boolean;
   outcome: DocumentReviewOutcome;
-  requiresRevision: boolean;
+  requiresRevision?: boolean;
   notes: string;
   recommendation: string;
   reviewerName: string;
   reviewerTitle: string;
+  reviewerRole?: UserRole;
+  reviewerUnit?: HospitalUnit;
   formFileName: string;
   formVaultKey?: string;
   revisionFileName?: string;
@@ -331,25 +336,30 @@ export interface DocumentReviewRecord {
 }
 
 export type SocializationStatus =
-  | 'belum_diminta'
+  | 'belum_disosialisasikan'
   | 'menunggu_sosialisasi'
   | 'sosialisasi_selesai';
 
 export interface DocumentSocializationRecord {
-  docNumber: string;
-  docTitle: string;
-  unit: HospitalUnit;
+  docNumber?: string;
+  docTitle?: string;
+  unit?: HospitalUnit;
   socializationDate: string;
   method: string;
   targetAudience: string;
   materialSummary: string;
   notes: string;
+  status?: SocializationStatus;
   evidenceFileName?: string;
   evidenceVaultKey?: string;
   linkedUmandId?: string;
-  filledByName: string;
-  filledByRole: string;
-  filledAt: string;
+  submittedBy?: string;
+  submittedByUserId?: string;
+  submittedAt?: string;
+  filledByName?: string;
+  filledByRole?: string;
+  filledAt?: string;
+  updatedByQr?: string;
   updatedByQrName?: string;
   updatedByQrAt?: string;
 }

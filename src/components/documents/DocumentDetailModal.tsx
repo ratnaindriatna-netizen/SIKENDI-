@@ -1495,19 +1495,19 @@ export const DocumentDetailModal: React.FC<DocumentDetailModalProps> = ({
                       >
                         <div>
                           <span className="font-semibold text-slate-900">
-                            Tahun {rev.reviewYear} · {formatWibDateOnly(rev.reviewedAt)}
+                            Tahun {rev.reviewYear} · {formatWibDateOnly(rev.reviewDate || rev.reviewedAt || rev.submittedAt)}
                           </span>
                           <span className="text-slate-500 ml-2">
-                            oleh {rev.reviewerName} ({rev.reviewerUnit})
+                            oleh {rev.reviewerName} ({rev.reviewerTitle || rev.reviewerUnit || doc.unit})
                           </span>
                           <p className="text-[11px] text-slate-600 mt-0.5">{rev.notes}</p>
                         </div>
                         <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[10px] font-bold text-emerald-800">
-                          {rev.outcome === 'masih_berlaku'
-                            ? 'Masih Berlaku'
-                            : rev.outcome === 'revisi'
-                            ? 'Perlu Revisi'
-                            : 'Pembaruan'}
+                          {rev.outcome === 'tidak_perlu_perubahan'
+                            ? 'Tidak Memerlukan Perubahan'
+                            : rev.outcome === 'perlu_revisi'
+                            ? 'Memerlukan Revisi'
+                            : 'Memerlukan Pembaruan'}
                         </span>
                       </div>
                     ))}

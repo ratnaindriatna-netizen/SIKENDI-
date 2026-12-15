@@ -841,7 +841,7 @@ test('canFinalizeDocumentRelease blocks release on CC alone, allows optional emp
   assert.equal(milestones[0].completed, true);
   assert.equal(milestones[1].label, 'Verifikasi QR Selesai');
   assert.equal(milestones[1].completed, true);
-  assert.equal(milestones[2].label, 'Pemberian Copy (CC / UNCC)');
+  assert.equal(milestones[2].label, 'Pemberian Copy (CC)');
   assert.equal(milestones[2].completed, true);
   assert.equal(milestones[3].label, 'Sosialisasi (UMAN)');
   assert.equal(milestones[3].completed, true);

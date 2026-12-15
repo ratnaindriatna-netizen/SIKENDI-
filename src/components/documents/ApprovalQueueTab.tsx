@@ -3239,18 +3239,18 @@ export const ApprovalQueueTab: React.FC = () => {
                                   doc.category === 'Pedoman' ||
                                   doc.category === 'Panduan' ||
                                   doc.category === 'SK';
-                                const masterRecommendation = recommendNextDocNumberFromMaster(
-                                  doc.category,
-                                  doc.unit,
+                                const masterRecommendation = recommendNextDocNumberFromMaster({
                                   documents,
                                   numberingRequests,
-                                  masterUnits
-                                );
+                                  category: doc.category,
+                                  unit: doc.unit,
+                                  masterUnits,
+                                });
                                 const isInlineDup =
                                   Boolean(inlineNumVal.trim()) &&
                                   isDuplicateDocumentNumber(
-                                    inlineNumVal,
                                     documents,
+                                    inlineNumVal,
                                     doc.id,
                                     numberingRequests
                                   );
@@ -3300,13 +3300,13 @@ export const ApprovalQueueTab: React.FC = () => {
                                             <span className="text-slate-700">
                                               Rekomendasi Master Data:{' '}
                                               <strong className="font-mono text-[#004E82]">
-                                                {masterRecommendation.recommended}
+                                                {masterRecommendation.recommendedNumber}
                                               </strong>
                                             </span>
                                             <span className="text-slate-500">
                                               Nomor terakhir:{' '}
                                               <strong className="font-mono">
-                                                {masterRecommendation.lastUsed || 'Belum ada'}
+                                                {masterRecommendation.lastMasterNumber || 'Belum ada'}
                                               </strong>
                                             </span>
                                           </div>
@@ -3342,7 +3342,7 @@ export const ApprovalQueueTab: React.FC = () => {
                                               onClick={() => {
                                                 setQrInlineDocNumByDoc((prev) => ({
                                                   ...prev,
-                                                  [doc.id]: masterRecommendation.recommended,
+                                                  [doc.id]: masterRecommendation.recommendedNumber,
                                                 }));
                                               }}
                                               className="inline-flex items-center gap-1 rounded-full border border-[#0065A4]/35 bg-white px-3 py-1.5 text-[11px] font-semibold text-[#004E82] hover:bg-[#0065A4]/10"

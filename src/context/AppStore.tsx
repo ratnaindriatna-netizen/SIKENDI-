@@ -78,6 +78,7 @@ import { createMhknPenomoranDocuments } from '../data/mhknMasterPenomoranData';
 import {
   DIREKTUR_READONLY_MESSAGE,
   PENDING_DOC_NUMBER_LABEL,
+  incrementVersion,
   VIEW_ONLY_OTHER_UNIT_LABEL,
   analyzeDocumentHealth,
   applyEvaluationDecision,
@@ -208,7 +209,6 @@ interface PersistedState {
   auditLogs: DocumentAuditEntry[];
   syncConfig: SyncConfig;
   syncLogs: SyncLogEntry[];
-  notificationSettings: NotificationSettings;
   workflowNotifications: WorkflowEventNotification[];
   dismissedNotificationIds: string[];
   readNotificationIds: string[];
@@ -294,6 +294,7 @@ interface AppStoreValue {
   auditLogs: DocumentAuditEntry[];
   syncConfig: SyncConfig;
   syncLogs: SyncLogEntry[];
+  notificationSettings: NotificationSettings;
   workflowNotifications: WorkflowEventNotification[];
   officialCcAsset: LoadedOfficialCcAsset | null;
   officialUcAsset: LoadedOfficialCcAsset | null;
@@ -569,6 +570,7 @@ interface AppStoreValue {
   updateMasterDocumentMeta: (
     docId: string,
     patch: {
+      docNumber?: string;
       effectiveDate?: string;
       title?: string;
       unit?: HospitalUnit;
@@ -576,6 +578,7 @@ interface AppStoreValue {
       version?: string;
       description?: string;
       documentYear?: number;
+      note?: string;
     }
   ) => { ok: boolean; error?: string };
   submitDocumentReview: (payload: {
@@ -8061,10 +8064,16 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         return { ok: false, error: 'File dokumen lama harus berformat PDF (.pdf).' };
       }
       try {
+        const nowLabel = currentUtcTimestamp();
         const dataUrl = await blobToBase64DataUrl(file);
         const vaultKey = buildDocFileVaultKey(docId, 'draft_pdf');
-        await putVaultFile(vaultKey, file.name, dataUrl, file.type || 'application/pdf');
-        const nowLabel = currentUtcTimestamp();
+        await putVaultFile({
+          key: vaultKey,
+          fileName: file.name,
+          dataUrl,
+          mimeType: file.type || 'application/pdf',
+          updatedAt: nowLabel,
+        });
         const updatedDoc: HospitalDocument = {
           ...target,
           hasUploadedPdf: true,
@@ -8072,7 +8081,6 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           legacyPdfUploadedAt: nowLabel,
           legacyPdfUploadedBy: currentUser.name,
           pdfFileName: file.name,
-          uploadedPdfName: file.name,
           pdfSyncVersion: (target.pdfSyncVersion ?? 0) + 1,
           history: [
             ...target.history,
@@ -8156,6 +8164,12 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
       const updatedDoc: HospitalDocument = {
         ...target,
+        docNumber:
+          patch.docNumber !== undefined && !isAnnual
+            ? patch.docNumber.trim() || target.docNumber
+            : isAnnual
+            ? ''
+            : target.docNumber,
         title: patch.title !== undefined ? patch.title.trim() || target.title : target.title,
         unit: patch.unit ?? target.unit,
         category: nextCategory,
@@ -8235,7 +8249,13 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         const reviewId = `rev-${target.id}-${Date.now()}`;
         const formVaultKey = `doc_review_form:${reviewId}`;
         const formDataUrl = await blobToBase64DataUrl(payload.formFile);
-        await putVaultFile(formVaultKey, payload.formFile.name, formDataUrl, payload.formFile.type || 'application/pdf');
+        await putVaultFile({
+          key: formVaultKey,
+          fileName: payload.formFile.name,
+          dataUrl: formDataUrl,
+          mimeType: payload.formFile.type || 'application/pdf',
+          updatedAt: nowLabel,
+        });
 
         let revisionVaultKey: string | undefined;
         let revisionFileName: string | undefined;
@@ -8243,7 +8263,13 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           revisionVaultKey = `doc_review_rev:${reviewId}`;
           revisionFileName = payload.revisionFile.name;
           const revDataUrl = await blobToBase64DataUrl(payload.revisionFile);
-          await putVaultFile(revisionVaultKey, payload.revisionFile.name, revDataUrl, payload.revisionFile.type || 'application/octet-stream');
+          await putVaultFile({
+            key: revisionVaultKey,
+            fileName: payload.revisionFile.name,
+            dataUrl: revDataUrl,
+            mimeType: payload.revisionFile.type || 'application/octet-stream',
+            updatedAt: nowLabel,
+          });
         }
 
         const reviewYear = Number(payload.reviewDate.slice(0, 4)) || new Date().getFullYear();
@@ -8295,9 +8321,11 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                     ? revisionFileName
                     : target.pdfFileName,
                 reviewFeedback: {
+                  returnedBy: 'qr',
                   reviewerName: payload.reviewerName.trim(),
                   reviewerRole: payload.reviewerTitle.trim(),
                   date: nowLabel,
+                  targetVersion: incrementVersion(target.version),
                   note: `[Hasil Review Tahunan ${reviewYear} — ${outcomeLabel}] ${payload.notes.trim()} | Rekomendasi: ${payload.recommendation.trim()}`,
                 },
               }
@@ -8467,7 +8495,13 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           evidenceFileName = payload.evidenceFile.name;
           evidenceVaultKey = buildUmandPaketVaultKey(umandId);
           const dataUrl = await blobToBase64DataUrl(payload.evidenceFile);
-          await putVaultFile(evidenceVaultKey, payload.evidenceFile.name, dataUrl, payload.evidenceFile.type || 'application/pdf');
+          await putVaultFile({
+            key: evidenceVaultKey,
+            fileName: payload.evidenceFile.name,
+            dataUrl,
+            mimeType: payload.evidenceFile.type || 'application/pdf',
+            updatedAt: nowLabel,
+          });
         }
 
         const newUmand: UmandRecord = {
@@ -8486,9 +8520,10 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           paketPdfVaultKey: evidenceVaultKey,
           inputMode: evidenceFileName ? 'upload' : 'input',
           sourceModule: 'document_release',
-          linkedDocId: target.id,
-          linkedDocNumber: target.docNumber,
-          linkedDocTitle: target.title,
+          relatedDocId: target.id,
+          relatedDocNumber: target.docNumber,
+          relatedDocTitle: target.title,
+          relatedDocCategory: target.category,
           submittedBy: currentUser.name,
           createdAt: nowLabel,
         };
@@ -8600,9 +8635,12 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         updatedByQr: currentUser.name,
         updatedByQrAt: nowLabel,
       };
+      const nextStatus = patch.status ?? target.socializationStatus;
       const updatedDoc: HospitalDocument = {
         ...target,
         socializationRecord: mergedRecord,
+        socializationStatus: nextStatus,
+        socialized: nextStatus === 'sosialisasi_selesai' ? true : target.socialized,
         socializedAt: mergedRecord.socializationDate,
       };
       setState((prev) => ({

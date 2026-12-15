@@ -149,7 +149,7 @@ export const AccountsView: React.FC = () => {
   );
 
   const ancillaryUnitNames = useMemo(
-    () => getDivisionUnits(masterUnits, 'Ancillary'),
+    () => getDivisionUnits('Ancillary', masterUnits).map((u) => u.name),
     [masterUnits]
   );
 
