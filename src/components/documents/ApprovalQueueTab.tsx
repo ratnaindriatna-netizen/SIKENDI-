@@ -59,9 +59,14 @@ import {
   getDocumentCategoryLabel,
   getDocumentWorkflowPolicy,
   getInitialSubmissionStage,
+  getNextDocumentNumber,
   getRegulationFolderLabel,
   getReleaseMilestones,
+  getSyncedKebijakanData,
+  getSyncedSpoData,
+  isOfficialRevisionDocNumber,
   MANUAL_SIGNATURE_STATUS_LABELS,
+  resolveCanonicalDocNumber,
 } from '../../utils/documentLogic';
 import { processOfficialCcForDocument } from '../../utils/ccStampService';
 import { formatWibDateOnly, formatWibDateTime } from '../../utils/wibTime';
@@ -157,8 +162,10 @@ interface QrMetaDraft {
 export const ApprovalQueueTab: React.FC = () => {
   const {
     currentUser,
+    documents,
     visibleDocuments,
     allUnits,
+    masterUnits,
     focusedDocId,
     clearFocusedDoc,
     umands,
@@ -166,9 +173,11 @@ export const ApprovalQueueTab: React.FC = () => {
     officialUcAsset,
     submitDraftToApprover,
     kanitReviseDocument,
+    saveReviewerRevisionDraft,
     submitKadepDecision,
     submitKadivDecision,
     approverUpdateDocument,
+    updateOfficialSpoMeta,
     qrUpdateDocument,
     submitQrReview,
     uploadSignedPackage,
@@ -227,7 +236,21 @@ export const ApprovalQueueTab: React.FC = () => {
   const [ucDownloadingDocId, setUcDownloadingDocId] = useState<string | null>(null);
   const [cancelUmandDocId, setCancelUmandDocId] = useState<string | null>(null);
   const [cancelReasonByDoc, setCancelReasonByDoc] = useState<Record<string, string>>({});
-  const [previewDoc, setPreviewDoc] = useState<HospitalDocument | null>(null);
+  const [previewDocId, setPreviewDocId] = useState<string | null>(null);
+  const [previewOverrideDoc, setPreviewOverrideDoc] = useState<HospitalDocument | null>(null);
+  const previewDoc = useMemo(() => {
+    if (previewOverrideDoc) return previewOverrideDoc;
+    if (!previewDocId) return null;
+    return (
+      documents.find((d) => d.id === previewDocId) ??
+      visibleDocuments.find((d) => d.id === previewDocId) ??
+      null
+    );
+  }, [previewOverrideDoc, previewDocId, documents, visibleDocuments]);
+  const openLivePreview = (doc: HospitalDocument) => {
+    setPreviewOverrideDoc(null);
+    setPreviewDocId(doc.id);
+  };
   const [activeStage5DocId, setActiveStage5DocId] = useState<string | null>(null);
 
   // Revisi 5: Approver inline edit state
@@ -239,6 +262,20 @@ export const ApprovalQueueTab: React.FC = () => {
   const [qrMetaDocId, setQrMetaDocId] = useState<string | null>(null);
   const [qrMetaDraft, setQrMetaDraft] = useState<QrMetaDraft | null>(null);
   const [savingQrMeta, setSavingQrMeta] = useState(false);
+
+  // Inline QR Official Numbering panel state in Stage 3 Review QR (Admin QR only)
+  const [qrInlineDocNumByDoc, setQrInlineDocNumByDoc] = useState<Record<string, string>>({});
+  const [qrInlineRevNumByDoc, setQrInlineRevNumByDoc] = useState<Record<string, string>>({});
+  const [savingQrInlineNumId, setSavingQrInlineNumId] = useState<string | null>(null);
+
+  // Confirmation modal state before approving a document in Review stages (2A, 2B, 3)
+  const [pendingApprovalConfirm, setPendingApprovalConfirm] = useState<{
+    doc: HospitalDocument;
+    stageKind: 'kadep' | 'kadiv' | 'qr';
+    note: string;
+    currentStageLabel: string;
+    nextStageLabel: string;
+  } | null>(null);
 
   // Admin QR Kebijakan APPROVAL signature date input per document (Stage 3 Review QR)
   const [qrKebijakanDateByDoc, setQrKebijakanDateByDoc] = useState<Record<string, string>>({});
@@ -902,6 +939,51 @@ export const ApprovalQueueTab: React.FC = () => {
     await uploadOfficialCcAsset(file);
   };
 
+  const handleSaveQrInlineNumber = async (doc: HospitalDocument) => {
+    const fallbackOfficial = isOfficialRevisionDocNumber(doc.docNumber) ? doc.docNumber : '';
+    const rawNumber = (qrInlineDocNumByDoc[doc.id] ?? fallbackOfficial).trim();
+    const rawRev = (
+      qrInlineRevNumByDoc[doc.id] ??
+      doc.spoData?.revisionNumber ??
+      doc.kebijakanData?.revisionNumber ??
+      '00'
+    ).trim();
+    if (!rawNumber) {
+      addToast({
+        type: 'warning',
+        title: 'Nomor Dokumen Kosong',
+        description: 'Masukkan nomor dokumen resmi atau klik Nomor Otomatis terlebih dahulu.',
+      });
+      return;
+    }
+    setSavingQrInlineNumId(doc.id);
+    try {
+      const res = await updateOfficialSpoMeta(doc.id, {
+        docNumber: rawNumber,
+        revisionNumber: rawRev || '00',
+      });
+      if (res.ok) {
+        setQrInlineDocNumByDoc((prev) => ({ ...prev, [doc.id]: rawNumber }));
+        setQrInlineRevNumByDoc((prev) => ({ ...prev, [doc.id]: rawRev || '00' }));
+      }
+    } finally {
+      setSavingQrInlineNumId(null);
+    }
+  };
+
+  const handleConfirmPendingApproval = () => {
+    if (!pendingApprovalConfirm) return;
+    const { doc, stageKind, note } = pendingApprovalConfirm;
+    setPendingApprovalConfirm(null);
+    if (stageKind === 'kadep') {
+      submitKadepDecision(doc.id, true, note);
+    } else if (stageKind === 'kadiv') {
+      submitKadivDecision(doc.id, true, note);
+    } else {
+      submitQrReview(doc.id, true, note);
+    }
+  };
+
   const handleDownloadWord = async (doc: HospitalDocument) => {
     recordDocumentAccess(doc.id, 'download');
     const docPolicy = getDocumentWorkflowPolicy(doc.category);
@@ -912,29 +994,38 @@ export const ApprovalQueueTab: React.FC = () => {
         doc.wordFileName,
       '.docx'
     );
-    const candidate =
+    const postCcOrFinalWord =
       (docPolicy.requiresControlCopy && doc.ccCompleted
         ? doc.postCcWordBase64 || (await resolveDocBinary(doc.id, 'post_cc_word'))
         : null) ||
       doc.finalWordBase64 ||
-      (await resolveDocBinary(doc.id, 'final_word')) ||
-      doc.wordFileBase64 ||
-      (await resolveDocBinary(doc.id, 'draft_word'));
-    if (candidate) {
-      const dataUrl = candidate.startsWith('data:')
-        ? candidate
-        : `data:application/vnd.openxmlformats-officedocument.wordprocessingml.document;base64,${candidate}`;
+      (await resolveDocBinary(doc.id, 'final_word'));
+    if (postCcOrFinalWord) {
+      const dataUrl = postCcOrFinalWord.startsWith('data:')
+        ? postCcOrFinalWord
+        : `data:application/vnd.openxmlformats-officedocument.wordprocessingml.document;base64,${postCcOrFinalWord}`;
       triggerFileDownloadFromDataUrl(dataUrl, fileName);
       return;
     }
-    if (doc.spoData) {
-      const blob = await generateSpoDocxBlob(doc.spoData);
+    // Single source of truth: always generate form-based SPO & Kebijakan Word fresh with canonical docNumber
+    const syncedSpo = getSyncedSpoData(doc);
+    if (syncedSpo) {
+      const blob = await generateSpoDocxBlob(syncedSpo);
       triggerBlobDownload(blob, fileName);
       return;
     }
-    if (doc.kebijakanData) {
-      const blob = await generateKebijakanDocxBlob(doc.kebijakanData);
+    const syncedKebijakan = getSyncedKebijakanData(doc);
+    if (syncedKebijakan) {
+      const blob = await generateKebijakanDocxBlob(syncedKebijakan);
       triggerBlobDownload(blob, fileName);
+      return;
+    }
+    const draftWord = doc.wordFileBase64 || (await resolveDocBinary(doc.id, 'draft_word'));
+    if (draftWord) {
+      const dataUrl = draftWord.startsWith('data:')
+        ? draftWord
+        : `data:application/vnd.openxmlformats-officedocument.wordprocessingml.document;base64,${draftWord}`;
+      triggerFileDownloadFromDataUrl(dataUrl, fileName);
       return;
     }
     const { generateOfficialTemplateDocxBlob } = await import(
@@ -945,7 +1036,7 @@ export const ApprovalQueueTab: React.FC = () => {
       subcategory: doc.documentSubcategory,
       unit: doc.unit,
       title: doc.title,
-      docNumber: doc.docNumber,
+      docNumber: resolveCanonicalDocNumber(doc),
       programPicName: doc.programPicName,
     });
     triggerBlobDownload(blob, fileName);
@@ -960,31 +1051,43 @@ export const ApprovalQueueTab: React.FC = () => {
         doc.pdfFileName,
       '.pdf'
     );
-    const base64 =
+    const signedOrPostCcPdf =
       (docPolicy.requiresControlCopy && doc.ccCompleted
         ? doc.postCcPdfBase64 || (await resolveDocBinary(doc.id, 'post_cc_pdf'))
         : null) ||
       doc.signedPdfBase64 ||
-      (await resolveDocBinary(doc.id, 'signed_pdf')) ||
-      doc.pdfFileBase64 ||
-      doc.uploadedPdfBase64 ||
-      (await resolveDocBinary(doc.id, 'draft_pdf'));
-    if (base64) {
+      (await resolveDocBinary(doc.id, 'signed_pdf'));
+    if (signedOrPostCcPdf) {
       recordDocumentAccess(doc.id, 'download');
-      const dataUrl = base64.startsWith('data:') ? base64 : `data:application/pdf;base64,${base64}`;
+      const dataUrl = signedOrPostCcPdf.startsWith('data:')
+        ? signedOrPostCcPdf
+        : `data:application/pdf;base64,${signedOrPostCcPdf}`;
       triggerFileDownloadFromDataUrl(dataUrl, fileName);
       return;
     }
-    if (doc.spoData) {
+    // Single source of truth: always generate form-based SPO & Kebijakan PDF fresh with canonical docNumber
+    const syncedSpo = getSyncedSpoData(doc);
+    if (syncedSpo) {
       recordDocumentAccess(doc.id, 'download');
-      const dataUri = await generateSpoPdfDataUri(doc.spoData);
+      const dataUri = await generateSpoPdfDataUri(syncedSpo);
       triggerFileDownloadFromDataUrl(dataUri, fileName);
       return;
     }
-    if (doc.kebijakanData) {
+    const syncedKebijakan = getSyncedKebijakanData(doc);
+    if (syncedKebijakan) {
       recordDocumentAccess(doc.id, 'download');
-      const dataUri = await generateKebijakanPdfDataUri(doc.kebijakanData);
+      const dataUri = await generateKebijakanPdfDataUri(syncedKebijakan);
       triggerFileDownloadFromDataUrl(dataUri, fileName);
+      return;
+    }
+    const draftPdf =
+      doc.pdfFileBase64 ||
+      doc.uploadedPdfBase64 ||
+      (await resolveDocBinary(doc.id, 'draft_pdf'));
+    if (draftPdf) {
+      recordDocumentAccess(doc.id, 'download');
+      const dataUrl = draftPdf.startsWith('data:') ? draftPdf : `data:application/pdf;base64,${draftPdf}`;
+      triggerFileDownloadFromDataUrl(dataUrl, fileName);
       return;
     }
     addToast({
@@ -999,21 +1102,25 @@ export const ApprovalQueueTab: React.FC = () => {
     try {
       recordDocumentAccess(doc.id, 'preview');
       let pdfDataUrl: string | null = null;
-      const existingBase64 =
-        doc.pdfFileBase64 ||
-        doc.uploadedPdfBase64 ||
-        (await resolveDocBinary(doc.id, 'draft_pdf'));
-      if (existingBase64) {
-        pdfDataUrl = existingBase64.startsWith('data:')
-          ? existingBase64
-          : `data:application/pdf;base64,${existingBase64}`;
-      } else if (doc.spoData) {
-        pdfDataUrl = await generateSpoPdfDataUri(doc.spoData);
-      } else if (doc.kebijakanData) {
-        pdfDataUrl = await generateKebijakanPdfDataUri(doc.kebijakanData);
+      const syncedSpo = getSyncedSpoData(doc);
+      const syncedKebijakan = getSyncedKebijakanData(doc);
+      if (syncedSpo) {
+        pdfDataUrl = await generateSpoPdfDataUri(syncedSpo);
+      } else if (syncedKebijakan) {
+        pdfDataUrl = await generateKebijakanPdfDataUri(syncedKebijakan);
+      } else {
+        const existingBase64 =
+          doc.pdfFileBase64 ||
+          doc.uploadedPdfBase64 ||
+          (await resolveDocBinary(doc.id, 'draft_pdf'));
+        if (existingBase64) {
+          pdfDataUrl = existingBase64.startsWith('data:')
+            ? existingBase64
+            : `data:application/pdf;base64,${existingBase64}`;
+        }
       }
       if (!pdfDataUrl) {
-        setPreviewDoc(doc);
+        openLivePreview(doc);
         addToast({
           type: 'info',
           title: 'Pratinjau Dibuka',
@@ -1037,7 +1144,7 @@ export const ApprovalQueueTab: React.FC = () => {
           iframe.contentWindow?.focus();
           iframe.contentWindow?.print();
         } catch {
-          setPreviewDoc(doc);
+          openLivePreview(doc);
         }
         window.setTimeout(() => {
           iframe.remove();
@@ -1051,7 +1158,7 @@ export const ApprovalQueueTab: React.FC = () => {
         description: `Dialog cetak untuk "${doc.title}" sedang dibuka.`,
       });
     } catch {
-      setPreviewDoc(doc);
+      openLivePreview(doc);
     } finally {
       setPrintingDocId(null);
     }
@@ -1438,7 +1545,7 @@ export const ApprovalQueueTab: React.FC = () => {
           type="button"
           onClick={() => {
             recordDocumentAccess(doc.id, 'preview');
-            setPreviewDoc(doc);
+            openLivePreview(doc);
           }}
           className="inline-flex items-center gap-1.5 rounded-full border border-[#0065A4]/25 bg-[#0065A4]/10 px-3 py-1.5 text-xs font-semibold text-[#004E82] hover:bg-[#0065A4] hover:text-white transition-colors"
         >
@@ -1948,7 +2055,7 @@ export const ApprovalQueueTab: React.FC = () => {
                             <SpoBuilderForm
                               mode="edit"
                               initialDocument={doc}
-                              editContextLabel={`Edit Lengkap Draft SPO · Unit ${doc.unit} (Auto-Sinkron Word & PDF)`}
+                              editContextLabel={`Perbarui Draft SPO · Unit ${doc.unit} (Auto-Sinkron Word & PDF)`}
                               primarySaveLabel="Simpan Draft"
                               secondarySaveLabel="Simpan & Ajukan Review"
                               validateOnSave={false}
@@ -1967,7 +2074,7 @@ export const ApprovalQueueTab: React.FC = () => {
                             <KebijakanBuilderForm
                               mode="edit"
                               initialDocument={doc}
-                              editContextLabel={`Edit Lengkap Draft Kebijakan · Unit ${doc.unit} (Auto-Sinkron Word & PDF)`}
+                              editContextLabel={`Perbarui Draft Kebijakan · Unit ${doc.unit} (Auto-Sinkron Word & PDF)`}
                               primarySaveLabel="Simpan Draft"
                               secondarySaveLabel="Simpan & Ajukan Review"
                               validateOnSave={false}
@@ -2154,7 +2261,7 @@ export const ApprovalQueueTab: React.FC = () => {
                                     className="inline-flex items-center gap-1.5 rounded-full border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-semibold text-amber-800 hover:bg-amber-100"
                                   >
                                     <RotateCcw className="w-3.5 h-3.5" />
-                                    <span>Edit Lengkap di Perlu Revisi</span>
+                                    <span>Buka Tab Perlu Revisi</span>
                                   </button>
                                 )}
                                 {(() => {
@@ -2354,7 +2461,7 @@ export const ApprovalQueueTab: React.FC = () => {
                           <SpoBuilderForm
                             mode="edit"
                             initialDocument={doc}
-                            editContextLabel={`Edit Lengkap SPO oleh KADEP · Unit ${doc.unit} (Auto-Sinkron Preview, Word & PDF)`}
+                            editContextLabel={`Koreksi Konten SPO oleh KADEP · Unit ${doc.unit} (Auto-Sinkron Preview, Word & PDF)`}
                             primarySaveLabel="Simpan Revisi KADEP (Auto-Sinkron Word & PDF)"
                             validateOnSave={true}
                             onSaveEdit={(payload) =>
@@ -2371,7 +2478,7 @@ export const ApprovalQueueTab: React.FC = () => {
                           <KebijakanBuilderForm
                             mode="edit"
                             initialDocument={doc}
-                            editContextLabel={`Edit Lengkap Kebijakan oleh KADEP · Unit ${doc.unit} (Auto-Sinkron Preview, Word & PDF)`}
+                            editContextLabel={`Koreksi Konten Kebijakan oleh KADEP · Unit ${doc.unit} (Auto-Sinkron Preview, Word & PDF)`}
                             primarySaveLabel="Simpan Revisi KADEP (Auto-Sinkron Word & PDF)"
                             validateOnSave={true}
                             onSaveEdit={(payload) =>
@@ -2481,49 +2588,85 @@ export const ApprovalQueueTab: React.FC = () => {
                           </form>
                         )}
 
-                        {canApproveThis ? (
-                          <div className="pt-2 flex flex-col sm:flex-row sm:items-center gap-2.5 border-t border-slate-100">
-                            <input
-                              type="text"
-                              value={notesByDoc[doc.id] ?? ''}
-                              onChange={(e) =>
-                                setNotesByDoc((prev) => ({ ...prev, [doc.id]: e.target.value }))
-                              }
-                              placeholder="Catatan persetujuan / komentar revisi wajib bila mengembalikan ke KANIT..."
-                              className="flex-1 rounded-full border border-slate-200 bg-white px-4 py-2 text-xs text-slate-900 focus:border-[#0065A4] focus:outline-none"
-                            />
-                            <div className="flex flex-wrap items-center gap-2 shrink-0">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  const comment = (notesByDoc[doc.id] ?? '').trim();
-                                  if (!comment) {
-                                    addToast({
-                                      type: 'warning',
-                                      title: 'Komentar Revisi Wajib Diisi',
-                                      description:
-                                        'Tuliskan catatan perbaikan sebelum mengembalikan dokumen 1 tingkat ke KANIT.',
-                                    });
-                                    return;
+                        {canApproveThis ? (() => {
+                          const currentNote = notesByDoc[doc.id] ?? doc.reviewerDraftNote ?? '';
+                          return (
+                          <div className="pt-2 space-y-2 border-t border-slate-100">
+                            {doc.reviewerDraftSavedAt && (
+                              <div className="flex flex-wrap items-center gap-2 text-[11px] text-emerald-700 bg-emerald-50/80 border border-emerald-200 rounded-xl px-3 py-1.5">
+                                <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-emerald-600" />
+                                <span className="font-semibold">
+                                  Draft tersimpan · {formatWibDateTime(doc.reviewerDraftSavedAt)}
+                                </span>
+                                {doc.reviewerDraftSavedBy && (
+                                  <span className="text-emerald-700/80">
+                                    ({doc.reviewerDraftSavedBy})
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                            <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+                              <input
+                                type="text"
+                                value={currentNote}
+                                onChange={(e) =>
+                                  setNotesByDoc((prev) => ({ ...prev, [doc.id]: e.target.value }))
+                                }
+                                placeholder="Catatan persetujuan / komentar revisi wajib bila mengembalikan ke Kanit..."
+                                className="flex-1 rounded-full border border-slate-200 bg-white px-4 py-2 text-xs text-slate-900 focus:border-[#0065A4] focus:outline-none"
+                              />
+                              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    saveReviewerRevisionDraft(doc.id, currentNote);
+                                  }}
+                                  className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:border-[#0065A4] hover:text-[#0065A4] whitespace-nowrap"
+                                >
+                                  <Save className="w-3.5 h-3.5" />
+                                  <span>Simpan Draft Revisi</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const comment = currentNote.trim();
+                                    if (!comment) {
+                                      addToast({
+                                        type: 'warning',
+                                        title: 'Komentar Revisi Wajib Diisi',
+                                        description:
+                                          'Tuliskan catatan perbaikan sebelum mengembalikan dokumen ke Kanit.',
+                                      });
+                                      return;
+                                    }
+                                    submitKadepDecision(doc.id, false, comment);
+                                  }}
+                                  className="inline-flex items-center gap-1.5 rounded-full border border-rose-200 bg-white px-3.5 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-50 whitespace-nowrap"
+                                >
+                                  <XCircle className="w-3.5 h-3.5" />
+                                  <span>Kembalikan ke Kanit</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setPendingApprovalConfirm({
+                                      doc,
+                                      stageKind: 'kadep',
+                                      note: currentNote,
+                                      currentStageLabel: 'Tahap 2A · Review KADEP',
+                                      nextStageLabel: 'Tahap 2B · Persetujuan KADIV',
+                                    })
                                   }
-                                  submitKadepDecision(doc.id, false, comment);
-                                }}
-                                className="inline-flex items-center gap-1.5 rounded-full border border-rose-200 bg-white px-3.5 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-50 whitespace-nowrap"
-                              >
-                                <XCircle className="w-3.5 h-3.5" />
-                                <span>Kembalikan ke KANIT</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => submitKadepDecision(doc.id, true, notesByDoc[doc.id] ?? '')}
-                                className="inline-flex items-center gap-1.5 rounded-full bg-[#0065A4] px-4 py-2 text-xs font-semibold text-white hover:bg-[#004E82] shadow-sm whitespace-nowrap"
-                              >
-                                <CheckCircle2 className="w-3.5 h-3.5" />
-                                <span>Setujui KADEP → KADIV</span>
-                              </button>
+                                  className="inline-flex items-center gap-1.5 rounded-full bg-[#0065A4] px-4 py-2 text-xs font-semibold text-white hover:bg-[#004E82] shadow-sm whitespace-nowrap"
+                                >
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                  <span>Setujui Dokumen</span>
+                                </button>
+                              </div>
                             </div>
                           </div>
-                        ) : (
+                          );
+                        })() : (
                           <p className="text-xs text-slate-500 italic">
                             Menunggu persetujuan Kepala Departemen (KADEP) wewenang Unit {doc.unit}.
                           </p>
@@ -2692,7 +2835,7 @@ export const ApprovalQueueTab: React.FC = () => {
                           <SpoBuilderForm
                             mode="edit"
                             initialDocument={doc}
-                            editContextLabel={`Edit Lengkap SPO oleh KADIV · Unit ${doc.unit} (Auto-Sinkron Preview, Word & PDF)`}
+                            editContextLabel={`Koreksi Konten SPO oleh KADIV · Unit ${doc.unit} (Auto-Sinkron Preview, Word & PDF)`}
                             primarySaveLabel="Simpan Revisi KADIV (Auto-Sinkron Word & PDF)"
                             validateOnSave={true}
                             onSaveEdit={(payload) =>
@@ -2709,7 +2852,7 @@ export const ApprovalQueueTab: React.FC = () => {
                           <KebijakanBuilderForm
                             mode="edit"
                             initialDocument={doc}
-                            editContextLabel={`Edit Lengkap Kebijakan oleh KADIV · Unit ${doc.unit} (Auto-Sinkron Preview, Word & PDF)`}
+                            editContextLabel={`Koreksi Konten Kebijakan oleh KADIV · Unit ${doc.unit} (Auto-Sinkron Preview, Word & PDF)`}
                             primarySaveLabel="Simpan Revisi KADIV (Auto-Sinkron Word & PDF)"
                             validateOnSave={true}
                             onSaveEdit={(payload) =>
@@ -2819,49 +2962,86 @@ export const ApprovalQueueTab: React.FC = () => {
                           </form>
                         )}
 
-                        {canApproveThis ? (
-                          <div className="pt-2 flex flex-col sm:flex-row sm:items-center gap-2.5 border-t border-slate-100">
-                            <input
-                              type="text"
-                              value={notesByDoc[doc.id] ?? ''}
-                              onChange={(e) =>
-                                setNotesByDoc((prev) => ({ ...prev, [doc.id]: e.target.value }))
-                              }
-                              placeholder="Catatan persetujuan / komentar revisi wajib bila mengembalikan 1 tingkat..."
-                              className="flex-1 rounded-full border border-slate-200 bg-white px-4 py-2 text-xs text-slate-900 focus:border-[#0065A4] focus:outline-none"
-                            />
-                            <div className="flex flex-wrap items-center gap-2 shrink-0">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  const comment = (notesByDoc[doc.id] ?? '').trim();
-                                  if (!comment) {
-                                    addToast({
-                                      type: 'warning',
-                                      title: 'Komentar Revisi Wajib Diisi',
-                                      description:
-                                        'Tuliskan catatan perbaikan sebelum mengembalikan dokumen 1 tingkat ke KADEP.',
-                                    });
-                                    return;
+                        {canApproveThis ? (() => {
+                          const currentNote = notesByDoc[doc.id] ?? doc.reviewerDraftNote ?? '';
+                          return (
+                          <div className="pt-2 space-y-2 border-t border-slate-100">
+                            {doc.reviewerDraftSavedAt && (
+                              <div className="flex flex-wrap items-center gap-2 text-[11px] text-emerald-700 bg-emerald-50/80 border border-emerald-200 rounded-xl px-3 py-1.5">
+                                <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-emerald-600" />
+                                <span className="font-semibold">
+                                  Draft tersimpan · {formatWibDateTime(doc.reviewerDraftSavedAt)}
+                                </span>
+                                {doc.reviewerDraftSavedBy && (
+                                  <span className="text-emerald-700/80">
+                                    ({doc.reviewerDraftSavedBy})
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                            <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+                              <input
+                                type="text"
+                                value={currentNote}
+                                onChange={(e) =>
+                                  setNotesByDoc((prev) => ({ ...prev, [doc.id]: e.target.value }))
+                                }
+                                placeholder="Catatan persetujuan / komentar revisi wajib bila mengembalikan dokumen..."
+                                className="flex-1 rounded-full border border-slate-200 bg-white px-4 py-2 text-xs text-slate-900 focus:border-[#0065A4] focus:outline-none"
+                              />
+                              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    saveReviewerRevisionDraft(doc.id, currentNote);
+                                  }}
+                                  className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:border-[#0065A4] hover:text-[#0065A4] whitespace-nowrap"
+                                >
+                                  <Save className="w-3.5 h-3.5" />
+                                  <span>Simpan Draft Revisi</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  title={returnLabel}
+                                  onClick={() => {
+                                    const comment = currentNote.trim();
+                                    if (!comment) {
+                                      addToast({
+                                        type: 'warning',
+                                        title: 'Komentar Revisi Wajib Diisi',
+                                        description:
+                                          'Tuliskan catatan perbaikan sebelum mengembalikan dokumen untuk revisi.',
+                                      });
+                                      return;
+                                    }
+                                    submitKadivDecision(doc.id, false, comment);
+                                  }}
+                                  className="inline-flex items-center gap-1.5 rounded-full border border-rose-200 bg-white px-3.5 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-50 whitespace-nowrap"
+                                >
+                                  <XCircle className="w-3.5 h-3.5" />
+                                  <span>Kembalikan ke Kanit</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setPendingApprovalConfirm({
+                                      doc,
+                                      stageKind: 'kadiv',
+                                      note: currentNote,
+                                      currentStageLabel: 'Tahap 2B · Review KADIV',
+                                      nextStageLabel: 'Tahap 3 · Review Departemen QR',
+                                    })
                                   }
-                                  submitKadivDecision(doc.id, false, comment);
-                                }}
-                                className="inline-flex items-center gap-1.5 rounded-full border border-rose-200 bg-white px-3.5 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-50 whitespace-nowrap"
-                              >
-                                <XCircle className="w-3.5 h-3.5" />
-                                <span>{returnLabel}</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => submitKadivDecision(doc.id, true, notesByDoc[doc.id] ?? '')}
-                                className="inline-flex items-center gap-1.5 rounded-full bg-[#0065A4] px-4 py-2 text-xs font-semibold text-white hover:bg-[#004E82] shadow-sm whitespace-nowrap"
-                              >
-                                <CheckCircle2 className="w-3.5 h-3.5" />
-                                <span>Setujui KADIV → Review QR</span>
-                              </button>
+                                  className="inline-flex items-center gap-1.5 rounded-full bg-[#0065A4] px-4 py-2 text-xs font-semibold text-white hover:bg-[#004E82] shadow-sm whitespace-nowrap"
+                                >
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                  <span>Setujui Dokumen</span>
+                                </button>
+                              </div>
                             </div>
                           </div>
-                        ) : (
+                          );
+                        })() : (
                           <p className="text-xs text-slate-500 italic">
                             Menunggu persetujuan Kepala Divisi (KADIV) wewenang Unit {doc.unit}.
                           </p>
@@ -3009,28 +3189,122 @@ export const ApprovalQueueTab: React.FC = () => {
                                       : `Diinput oleh: ${doc.createdBy}`}
                                   </p>
                                 </div>
-                                {isAdminQr && !isEditingQrMeta && (
-                                  <button
-                                    type="button"
-                                    onClick={() => openQrMetaEditor(doc)}
-                                    className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-colors shrink-0 ${
-                                      isDraftNo
-                                        ? 'border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100'
-                                        : 'border-indigo-200 bg-indigo-50 text-indigo-800 hover:bg-indigo-100'
-                                    }`}
-                                  >
-                                    <Pencil className="w-3.5 h-3.5" />
-                                    <span>
-                                      {doc.spoData || doc.kebijakanData
-                                        ? 'Edit Lengkap Dokumen & No. Resmi QR'
-                                        : 'Edit Dokumen, No. Resmi & Upload Revisi'}
-                                    </span>
-                                  </button>
-                                )}
                               </div>
 
                               {renderDualFileBar(doc, { hideDownloads: true })}
                               {renderReviewComments(doc)}
+
+                              {/* Inline Official Document Numbering Panel (Admin QR only — auto-syncs Preview, Word & PDF) */}
+                              {(() => {
+                                const canonicalNum = resolveCanonicalDocNumber(doc);
+                                const hasOfficialNum = isOfficialRevisionDocNumber(canonicalNum);
+                                const inlineNumVal =
+                                  qrInlineDocNumByDoc[doc.id] ?? (hasOfficialNum ? canonicalNum : '');
+                                const inlineRevVal =
+                                  qrInlineRevNumByDoc[doc.id] ??
+                                  doc.spoData?.revisionNumber ??
+                                  doc.kebijakanData?.revisionNumber ??
+                                  '00';
+                                return (
+                                  <div
+                                    className={`rounded-2xl border p-3.5 text-xs space-y-2 ${
+                                      hasOfficialNum
+                                        ? 'border-indigo-200 bg-indigo-50/50'
+                                        : 'border-amber-300 bg-amber-50/80'
+                                    }`}
+                                  >
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                      <p className="font-bold text-slate-900 flex items-center gap-1.5">
+                                        <ShieldCheck className="w-4 h-4 text-indigo-700" />
+                                        <span>
+                                          Penomoran Dokumen Resmi (Departemen QR)
+                                        </span>
+                                      </p>
+                                      {hasOfficialNum ? (
+                                        <span className="rounded-full border border-indigo-200 bg-white px-2.5 py-0.5 font-mono text-[11px] font-bold text-indigo-800">
+                                          Nomor Resmi: {canonicalNum}
+                                        </span>
+                                      ) : (
+                                        <span className="rounded-full border border-amber-300 bg-white px-2.5 py-0.5 text-[11px] font-bold text-amber-800">
+                                          Menunggu penomoran QR
+                                        </span>
+                                      )}
+                                    </div>
+                                    {isAdminQr ? (
+                                      <div className="flex flex-wrap items-center gap-2">
+                                        <input
+                                          type="text"
+                                          value={inlineNumVal}
+                                          onChange={(e) =>
+                                            setQrInlineDocNumByDoc((prev) => ({
+                                              ...prev,
+                                              [doc.id]: e.target.value,
+                                            }))
+                                          }
+                                          placeholder="Contoh: 001/SPO/LGL/MHKN/2026"
+                                          aria-label="Nomor Dokumen Resmi"
+                                          className="flex-1 min-w-[200px] rounded-xl border border-slate-300 bg-white px-3 py-1.5 font-mono text-xs text-slate-900 focus:border-[#0065A4] focus:outline-none"
+                                        />
+                                        <input
+                                          type="text"
+                                          value={inlineRevVal}
+                                          onChange={(e) =>
+                                            setQrInlineRevNumByDoc((prev) => ({
+                                              ...prev,
+                                              [doc.id]: e.target.value,
+                                            }))
+                                          }
+                                          placeholder="Rev (00)"
+                                          aria-label="Nomor Revisi"
+                                          className="w-20 rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs text-center text-slate-900 focus:border-[#0065A4] focus:outline-none"
+                                        />
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            const suggested = getNextDocumentNumber(
+                                              documents,
+                                              doc.category,
+                                              doc.unit,
+                                              new Date().getFullYear(),
+                                              undefined,
+                                              masterUnits
+                                            );
+                                            setQrInlineDocNumByDoc((prev) => ({
+                                              ...prev,
+                                              [doc.id]: suggested.docNumber,
+                                            }));
+                                          }}
+                                          className="inline-flex items-center gap-1 rounded-full border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-700 hover:border-[#0065A4] hover:text-[#0065A4]"
+                                        >
+                                          <span>Nomor Otomatis</span>
+                                        </button>
+                                        <button
+                                          type="button"
+                                          disabled={savingQrInlineNumId === doc.id || !inlineNumVal.trim()}
+                                          onClick={() => void handleSaveQrInlineNumber(doc)}
+                                          className="inline-flex items-center gap-1.5 rounded-full bg-indigo-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-800 disabled:opacity-50"
+                                        >
+                                          {savingQrInlineNumId === doc.id ? (
+                                            <>
+                                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                              <span>Memperbarui pratinjau...</span>
+                                            </>
+                                          ) : (
+                                            <>
+                                              <Save className="w-3.5 h-3.5" />
+                                              <span>Simpan Nomor Resmi</span>
+                                            </>
+                                          )}
+                                        </button>
+                                      </div>
+                                    ) : (
+                                      <p className="text-[11px] text-slate-600">
+                                        Penomoran dokumen resmi hanya dapat diisi dan diubah oleh Admin Departemen QR.
+                                      </p>
+                                    )}
+                                  </div>
+                                );
+                              })()}
 
                               {/* Stage 3 QR Full Form Editor for SPO & Kebijakan (zero re-upload) */}
                               {isAdminQr && isEditingQrMeta && doc.spoData && (
@@ -3291,67 +3565,99 @@ export const ApprovalQueueTab: React.FC = () => {
                                   doc.category === 'Kebijakan' &&
                                   Boolean(doc.kebijakanData) &&
                                   !resolveKebijakanApprovalDates(doc.kebijakanData).isComplete;
+                                const currentNote = notesByDoc[doc.id] ?? doc.reviewerDraftNote ?? '';
+                                const nextStageLabel = getDocumentWorkflowPolicy(doc.category)
+                                  .requiresSignedScan
+                                  ? 'Tahap 4 · Disetujui QR – Siap Dicetak'
+                                  : 'Tahap 5 · Verifikasi & Rilis Dokumen';
                                 return (
-                                <div className="pt-2 flex flex-col sm:flex-row sm:items-center gap-2.5 border-t border-slate-100">
-                                  <input
-                                    type="text"
-                                    value={notesByDoc[doc.id] ?? ''}
-                                    onChange={(e) =>
-                                      setNotesByDoc((prev) => ({ ...prev, [doc.id]: e.target.value }))
-                                    }
-                                    placeholder="Catatan koreksi / hasil review QR (wajib diisi jika dikembalikan)..."
-                                    className="flex-1 rounded-full border border-slate-200 bg-white px-4 py-2 text-xs text-slate-900 focus:border-[#0065A4] focus:outline-none"
-                                  />
-                                  <div className="flex flex-wrap items-center gap-2 shrink-0">
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        const note = (notesByDoc[doc.id] ?? '').trim();
-                                        if (!note) {
-                                          addToast({
-                                            type: 'warning',
-                                            title: 'Catatan Revisi Wajib Diisi',
-                                            description:
-                                              'Mohon isi catatan koreksi sebelum mengembalikan dokumen 1 tingkat ke bawah.',
-                                          });
-                                          return;
-                                        }
-                                        submitQrReview(doc.id, false, note);
-                                      }}
-                                      className="inline-flex items-center gap-1.5 rounded-full border border-rose-200 bg-white px-3.5 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-50 whitespace-nowrap"
-                                    >
-                                      <XCircle className="w-3.5 h-3.5" />
-                                      <span>Kembalikan 1 Tingkat (Revisi QR)</span>
-                                    </button>
-                                    <button
-                                      type="button"
-                                      disabled={kebijakanDateMissing}
-                                      title={
-                                        kebijakanDateMissing
-                                          ? 'Simpan Tanggal Tanda Tangan Kebijakan terlebih dahulu sebelum lanjut ke Siap Cetak'
-                                          : undefined
-                                      }
-                                      onClick={() => {
-                                        if (kebijakanDateMissing) {
-                                          addToast({
-                                            type: 'warning',
-                                            title: 'Tanggal TTD Kebijakan Wajib Diisi',
-                                            description:
-                                              'Admin QR wajib mengisi dan menyimpan tanggal tanda tangan Kebijakan pada kolom Date tabel APPROVAL sebelum menyetujui ke tahap Siap Cetak.',
-                                          });
-                                          return;
-                                        }
-                                        submitQrReview(doc.id, true, notesByDoc[doc.id] ?? '');
-                                      }}
-                                      className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#0065A4] to-[#0284C7] px-4 py-2 text-xs font-semibold text-white shadow-sm hover:opacity-95 disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap"
-                                    >
-                                      <CheckCircle2 className="w-3.5 h-3.5" />
-                                      <span>
-                                        {getDocumentWorkflowPolicy(doc.category).requiresSignedScan
-                                          ? 'Setujui QR – Siap Dicetak'
-                                          : 'Setujui QR – Lanjut Rilis'}
+                                <div className="pt-2 space-y-2 border-t border-slate-100">
+                                  {doc.reviewerDraftSavedAt && (
+                                    <div className="flex flex-wrap items-center gap-2 text-[11px] text-emerald-700 bg-emerald-50/80 border border-emerald-200 rounded-xl px-3 py-1.5">
+                                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-emerald-600" />
+                                      <span className="font-semibold">
+                                        Draft tersimpan · {formatWibDateTime(doc.reviewerDraftSavedAt)}
                                       </span>
-                                    </button>
+                                      {doc.reviewerDraftSavedBy && (
+                                        <span className="text-emerald-700/80">
+                                          ({doc.reviewerDraftSavedBy})
+                                        </span>
+                                      )}
+                                    </div>
+                                  )}
+                                  <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+                                    <input
+                                      type="text"
+                                      value={currentNote}
+                                      onChange={(e) =>
+                                        setNotesByDoc((prev) => ({ ...prev, [doc.id]: e.target.value }))
+                                      }
+                                      placeholder="Catatan koreksi / hasil review QR (wajib diisi jika dikembalikan)..."
+                                      className="flex-1 rounded-full border border-slate-200 bg-white px-4 py-2 text-xs text-slate-900 focus:border-[#0065A4] focus:outline-none"
+                                    />
+                                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          saveReviewerRevisionDraft(doc.id, currentNote);
+                                        }}
+                                        className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:border-[#0065A4] hover:text-[#0065A4] whitespace-nowrap"
+                                      >
+                                        <Save className="w-3.5 h-3.5" />
+                                        <span>Simpan Draft Revisi</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          const note = currentNote.trim();
+                                          if (!note) {
+                                            addToast({
+                                              type: 'warning',
+                                              title: 'Catatan Revisi Wajib Diisi',
+                                              description:
+                                                'Mohon isi catatan koreksi sebelum mengembalikan dokumen untuk revisi.',
+                                            });
+                                            return;
+                                          }
+                                          submitQrReview(doc.id, false, note);
+                                        }}
+                                        className="inline-flex items-center gap-1.5 rounded-full border border-rose-200 bg-white px-3.5 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-50 whitespace-nowrap"
+                                      >
+                                        <XCircle className="w-3.5 h-3.5" />
+                                        <span>Kembalikan ke Kanit</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={kebijakanDateMissing}
+                                        title={
+                                          kebijakanDateMissing
+                                            ? 'Simpan Tanggal Tanda Tangan Kebijakan terlebih dahulu sebelum menyetujui dokumen'
+                                            : undefined
+                                        }
+                                        onClick={() => {
+                                          if (kebijakanDateMissing) {
+                                            addToast({
+                                              type: 'warning',
+                                              title: 'Tanggal TTD Kebijakan Wajib Diisi',
+                                              description:
+                                                'Admin QR wajib mengisi dan menyimpan tanggal tanda tangan Kebijakan pada kolom Date tabel APPROVAL sebelum menyetujui dokumen.',
+                                            });
+                                            return;
+                                          }
+                                          setPendingApprovalConfirm({
+                                            doc,
+                                            stageKind: 'qr',
+                                            note: currentNote,
+                                            currentStageLabel: 'Tahap 3 · Review Departemen QR',
+                                            nextStageLabel,
+                                          });
+                                        }}
+                                        className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#0065A4] to-[#0284C7] px-4 py-2 text-xs font-semibold text-white shadow-sm hover:opacity-95 disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap"
+                                      >
+                                        <CheckCircle2 className="w-3.5 h-3.5" />
+                                        <span>Setujui Dokumen</span>
+                                      </button>
+                                    </div>
                                   </div>
                                 </div>
                                 );
@@ -4524,12 +4830,13 @@ export const ApprovalQueueTab: React.FC = () => {
                                     !doc.ccCompleted
                                   }
                                   onClick={() => {
-                                    const targetPreview =
-                                      stagedPreview && stagedPreview.copyType === selectedCopyType
-                                        ? stagedPreview.previewDoc
-                                        : doc;
                                     recordDocumentAccess(doc.id, 'preview');
-                                    setPreviewDoc(targetPreview);
+                                    if (stagedPreview && stagedPreview.copyType === selectedCopyType) {
+                                      setPreviewDocId(null);
+                                      setPreviewOverrideDoc(stagedPreview.previewDoc);
+                                    } else {
+                                      openLivePreview(doc);
+                                    }
                                   }}
                                   className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:border-[#0065A4] hover:text-[#0065A4] disabled:opacity-45 transition-colors"
                                 >
@@ -4808,7 +5115,90 @@ export const ApprovalQueueTab: React.FC = () => {
           document.body
         )}
 
-      <PdfPreviewModal document={previewDoc} onClose={() => setPreviewDoc(null)} />
+      {pendingApprovalConfirm &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[130] flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="approval-confirm-title"
+          >
+            <div className="w-full max-w-md rounded-3xl border border-slate-200 bg-white p-5 shadow-2xl space-y-4">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-start gap-2.5">
+                  <div className="w-9 h-9 rounded-2xl bg-[#0065A4]/10 text-[#0065A4] flex items-center justify-center shrink-0">
+                    <CheckCircle2 className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 id="approval-confirm-title" className="text-sm font-bold text-slate-900">
+                      Konfirmasi Persetujuan Dokumen
+                    </h3>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Pastikan isi dan kelengkapan dokumen sudah sesuai sebelum disetujui.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPendingApprovalConfirm(null)}
+                  aria-label="Tutup konfirmasi persetujuan"
+                  className="rounded-full p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="rounded-2xl border border-slate-200 bg-slate-50/80 p-3.5 text-xs space-y-1.5">
+                <p className="font-bold text-slate-900">{pendingApprovalConfirm.doc.title}</p>
+                <p className="font-mono text-[11px] text-[#0065A4]">
+                  {resolveCanonicalDocNumber(pendingApprovalConfirm.doc)} · Unit{' '}
+                  {pendingApprovalConfirm.doc.unit}
+                </p>
+                <div className="pt-1.5 border-t border-slate-200/80 text-[11px] text-slate-600 space-y-0.5">
+                  <p>
+                    Tahap saat ini: <strong className="text-slate-800">{pendingApprovalConfirm.currentStageLabel}</strong>
+                  </p>
+                  <p>
+                    Diteruskan ke: <strong className="text-emerald-700">{pendingApprovalConfirm.nextStageLabel}</strong>
+                  </p>
+                  {pendingApprovalConfirm.note.trim() && (
+                    <p className="pt-1">
+                      Catatan: <span className="text-slate-800">{pendingApprovalConfirm.note.trim()}</span>
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setPendingApprovalConfirm(null)}
+                  className="rounded-full border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmPendingApproval}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[#0065A4] px-4 py-2 text-xs font-semibold text-white hover:bg-[#004E82] shadow-sm"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>Ya, Setujui Dokumen</span>
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+
+      <PdfPreviewModal
+        document={previewDoc}
+        onClose={() => {
+          setPreviewDocId(null);
+          setPreviewOverrideDoc(null);
+        }}
+      />
     </div>
   );
 };

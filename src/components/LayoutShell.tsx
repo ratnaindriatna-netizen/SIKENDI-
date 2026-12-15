@@ -1,5 +1,7 @@
 import React, { useEffect, useId, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
+  AlertTriangle,
   Bell,
   CalendarClock,
   ChevronRight,
@@ -190,7 +192,19 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
   const [leftUnreadCount, setLeftUnreadCount] = useState(0);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [bellShaking, setBellShaking] = useState(false);
+  const [resetModalStep, setResetModalStep] = useState<0 | 1 | 2>(0);
+  const [resetAckChecked, setResetAckChecked] = useState(false);
   const serverNow = useServerWibClock();
+
+  const openResetConfirm = () => {
+    setResetAckChecked(false);
+    setResetModalStep(1);
+  };
+
+  const closeResetConfirm = () => {
+    setResetModalStep(0);
+    setResetAckChecked(false);
+  };
 
   useEffect(() => {
     setLeftPanelOpen(false);
@@ -383,7 +397,7 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
               {currentUser.role === 'admin_qr' ? (
                 <button
                   type="button"
-                  onClick={resetDemoData}
+                  onClick={openResetConfirm}
                   className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-[#0B3A75] transition-colors whitespace-nowrap"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
@@ -514,7 +528,7 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
                       type="button"
                       onClick={() => {
                         setMobileMenuOpen(false);
-                        resetDemoData();
+                        openResetConfirm();
                       }}
                       className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-[#0B3A75] transition-colors whitespace-nowrap"
                     >
@@ -753,6 +767,127 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
         onUnreadCountChange={setLeftUnreadCount}
         onBellPulse={handleBellPulse}
       />
+
+      {resetModalStep > 0 &&
+        currentUser.role === 'admin_qr' &&
+        typeof window !== 'undefined' &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="reset-data-modal-title"
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget) closeResetConfirm();
+            }}
+            className="fixed inset-0 z-[70] bg-slate-900/45 backdrop-blur-xs flex items-center justify-center p-4"
+          >
+            <div className="w-full max-w-md rounded-2xl bg-white border border-slate-200 shadow-2xl overflow-hidden">
+              <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-3 bg-amber-50/70">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-xl bg-amber-100 border border-amber-200 flex items-center justify-center text-amber-700 shrink-0">
+                    <AlertTriangle className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h3
+                      id="reset-data-modal-title"
+                      className="text-sm font-bold text-slate-900"
+                    >
+                      {resetModalStep === 1
+                        ? 'Konfirmasi Reset Data (Langkah 1 dari 2)'
+                        : 'Konfirmasi Akhir Reset Data (Langkah 2 dari 2)'}
+                    </h3>
+                    <p className="text-[11px] text-amber-800 font-medium">
+                      Khusus Admin Departemen QR
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={closeResetConfirm}
+                  aria-label="Tutup dialog konfirmasi reset data"
+                  className="rounded-full p-1.5 text-slate-500 hover:bg-white hover:text-slate-800"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {resetModalStep === 1 ? (
+                <div className="p-5 space-y-3.5 text-xs text-slate-700">
+                  <p className="leading-relaxed">
+                    Tindakan <strong>Reset Data</strong> akan mengembalikan data demo non-akun
+                    (daftar dokumen demo, log persetujuan demo, dan notifikasi) ke kondisi awal.
+                  </p>
+                  <div className="rounded-xl border border-emerald-200 bg-emerald-50/75 px-3.5 py-2.5 text-emerald-900 space-y-1">
+                    <p className="font-bold flex items-center gap-1.5">
+                      <ShieldCheck className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                      <span>Seluruh Akun Pengguna Tetap Aman &amp; Permanen</span>
+                    </p>
+                    <p className="text-[11px] leading-relaxed">
+                      Reset Data <strong>tidak akan menghapus atau mengubah</strong> akun karyawan
+                      yang telah dibuat Admin QR pada menu Daftar Akun.
+                    </p>
+                  </div>
+                  <div className="flex items-center justify-end gap-2 pt-2">
+                    <button
+                      type="button"
+                      onClick={closeResetConfirm}
+                      className="rounded-full border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      Batal
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setResetModalStep(2)}
+                      className="rounded-full bg-amber-600 px-4 py-2 text-xs font-semibold text-white hover:bg-amber-700 shadow-sm"
+                    >
+                      Lanjutkan Konfirmasi
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="p-5 space-y-4 text-xs text-slate-700">
+                  <p className="leading-relaxed text-slate-800">
+                    Apakah Anda benar-benar yakin ingin mereset data demo non-akun sekarang?
+                    Tindakan ini akan dicatat di Document Audit Log (waktu WIB).
+                  </p>
+                  <label className="flex items-start gap-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={resetAckChecked}
+                      onChange={(e) => setResetAckChecked(e.target.checked)}
+                      className="mt-0.5 h-4 w-4 rounded border-slate-300 text-[#0065A4] focus:ring-[#0065A4]"
+                    />
+                    <span className="text-[11px] leading-relaxed text-slate-700">
+                      Saya mengerti bahwa hanya data demo non-akun yang direset dan seluruh akun
+                      pengguna pada Daftar Akun tetap tersimpan permanen.
+                    </span>
+                  </label>
+                  <div className="flex items-center justify-end gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setResetModalStep(1)}
+                      className="rounded-full border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      Kembali
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!resetAckChecked}
+                      onClick={() => {
+                        resetDemoData();
+                        closeResetConfirm();
+                      }}
+                      className="rounded-full bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-45 disabled:cursor-not-allowed shadow-sm"
+                    >
+                      Ya, Reset Data Demo
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>,
+          window.document.body
+        )}
     </div>
   );
 };

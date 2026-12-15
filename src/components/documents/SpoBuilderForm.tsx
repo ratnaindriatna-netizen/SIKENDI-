@@ -346,11 +346,11 @@ export const SpoBuilderForm: React.FC<SpoBuilderFormProps> = ({
   const displayDocNumber = isAdminQr
     ? numberingMode === 'manual' && manualDocNumber.trim()
       ? manualDocNumber.trim()
-      : isEditMode && initialDocument?.docNumber
-      ? initialDocument.docNumber
+      : isEditMode && isOfficialRevisionDocNumber(initialDocument?.docNumber)
+      ? initialDocument!.docNumber.trim()
       : autoPreview.docNumber
-    : isEditMode && initialDocument?.docNumber
-    ? initialDocument.docNumber
+    : isEditMode && isOfficialRevisionDocNumber(initialDocument?.docNumber)
+    ? initialDocument!.docNumber.trim()
     : PENDING_DOC_NUMBER_LABEL;
 
   const effectiveRevisionNumber = isAdminQr
@@ -1791,7 +1791,7 @@ export const SpoBuilderForm: React.FC<SpoBuilderFormProps> = ({
                 <div className="h-[520px] sm:h-[680px] flex flex-col items-center justify-center gap-2 text-slate-500">
                   <Loader2 className="w-6 h-6 animate-spin text-[#0065A4]" />
                   <p className="text-xs font-medium text-center px-3">
-                    Menyusun pratinjau PDF resmi multi-halaman (A4 · Times New Roman 12pt)...
+                    Memperbarui pratinjau...
                   </p>
                 </div>
               ) : livePdfBlobUrl ? (

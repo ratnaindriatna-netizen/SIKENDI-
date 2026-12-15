@@ -389,11 +389,11 @@ export const KebijakanBuilderForm: React.FC<KebijakanBuilderFormProps> = ({
   const displayDocNumber = isAdminQr
     ? numberingMode === 'manual' && manualDocNumber.trim()
       ? manualDocNumber.trim()
-      : isEditMode && initialDocument?.docNumber
-      ? initialDocument.docNumber
+      : isEditMode && isOfficialRevisionDocNumber(initialDocument?.docNumber)
+      ? initialDocument!.docNumber.trim()
       : autoPreview.docNumber
-    : isEditMode && initialDocument?.docNumber
-    ? initialDocument.docNumber
+    : isEditMode && isOfficialRevisionDocNumber(initialDocument?.docNumber)
+    ? initialDocument!.docNumber.trim()
     : PENDING_DOC_NUMBER_LABEL;
 
   const effectiveRevisionNumber = isAdminQr
@@ -2248,7 +2248,7 @@ export const KebijakanBuilderForm: React.FC<KebijakanBuilderFormProps> = ({
               {livePdfLoading ? (
                 <div className="flex flex-col items-center gap-2 text-slate-500 text-xs py-12">
                   <Loader2 className="w-6 h-6 text-[#0065A4] animate-spin" />
-                  <span>Memproses pratinjau PDF Kebijakan resmi (A4)...</span>
+                  <span>Memperbarui pratinjau...</span>
                 </div>
               ) : livePdfBlobUrl ? (
                 <iframe

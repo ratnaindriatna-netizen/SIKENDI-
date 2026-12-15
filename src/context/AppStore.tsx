@@ -100,6 +100,7 @@ import {
   isValidNotulenPdfFileName,
   migrateLegacyStage,
   normalizeUserRole,
+  syncRevisionHistoryDocNumber,
   validateAndSanitizeRevisionHistory,
   validateStageTransition,
   type RevisionHistoryFieldChange,
@@ -154,7 +155,7 @@ import {
   generateKebijakanPdfDataUri,
 } from '../utils/kebijakanGenerator';
 import { getServerSyncedNow } from '../hooks/useServerWibClock';
-import { getWibDateKey, nowUtcIso } from '../utils/wibTime';
+import { formatWibDateTime, getWibDateKey, nowUtcIso } from '../utils/wibTime';
 
 const currentUtcTimestamp = (): string => nowUtcIso(getServerSyncedNow());
 const currentWibToday = (): string => getWibDateKey(getServerSyncedNow());
@@ -470,6 +471,12 @@ interface AppStoreValue {
   /** Admin QR review: approve -> ready_to_print/pending_verification, return -> 1 level down (kadiv_review or draft, mandatory note) */
   submitQrReview: (docId: string, approved: boolean, note: string) => void;
 
+  /** Saves reviewer's work-in-progress revision note as a draft without submitting or changing document stage */
+  saveReviewerRevisionDraft: (
+    docId: string,
+    note: string
+  ) => { ok: boolean; savedAt?: string; error?: string };
+
   /** Stage 4 -> Stage 5: Owner-unit KANIT uploads wet-signed PDF scan (+ optional replacement Word) */
   uploadSignedPackage: (
     docId: string,
@@ -737,14 +744,11 @@ function loadInitialState(): PersistedState {
     if (rawCurrent) {
       const parsed = JSON.parse(rawCurrent) as Partial<PersistedState>;
       if (Array.isArray(parsed.users) && Array.isArray(parsed.documents)) {
-        const migratedUsers = parsed.users.map(normalizePersistedUser);
-        // Ensure default Direktur account exists when migrating from legacy state (without touching existing users)
-        if (!migratedUsers.some((u) => u.role === 'direktur')) {
-          const seedDir = createSeedUsers().find((u) => u.role === 'direktur');
-          if (seedDir) {
-            migratedUsers.splice(1, 0, sealUserAccountCredentials(seedDir));
-          }
-        }
+        // Never overwrite or auto-re-inject seeded accounts when accounts already exist
+        const migratedUsers =
+          parsed.users.length > 0
+            ? parsed.users.map(normalizePersistedUser)
+            : createSeedUsers().map((u) => sealUserAccountCredentials(u));
         let normalizedDocs = parsed.documents.map(normalizeDocument);
         const alreadyMerged = window.localStorage.getItem(MHKN_PENOMORAN_MERGED_KEY) === '1';
         const hasAnyMhknReg = normalizedDocs.some((d) => d.id.startsWith('mhkn-reg-'));
@@ -849,6 +853,35 @@ function makeAuditEntry(params: {
     docUnit: params.doc.unit,
     action: params.action,
     actionLabel: AUDIT_ACTION_LABELS[params.action],
+    actorId: params.actor.id,
+    actorName: params.actor.name,
+    actorRole: params.actor.title,
+    actorUnit: params.actor.unit,
+    timestamp: params.timestamp ?? currentUtcTimestamp(),
+    details: params.details,
+    previousStatus: params.previousStatus,
+    newStatus: params.newStatus,
+  };
+}
+
+function makeAccountAuditEntry(params: {
+  actor: UserAccount;
+  action: AuditActionType;
+  actionLabel: string;
+  targetAccount: Pick<UserAccount, 'id' | 'name' | 'email' | 'unit'>;
+  details: string;
+  previousStatus?: string;
+  newStatus?: string;
+  timestamp?: string;
+}): DocumentAuditEntry {
+  return {
+    id: `aud-acc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    docId: `account:${params.targetAccount.id}`,
+    docNumber: params.targetAccount.email,
+    docTitle: `Akun: ${params.targetAccount.name}`,
+    docUnit: params.targetAccount.unit,
+    action: params.action,
+    actionLabel: params.actionLabel,
     actorId: params.actor.id,
     actorName: params.actor.name,
     actorRole: params.actor.title,
@@ -1330,23 +1363,17 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       if (isAdminUser) {
         const fbAccounts = await listFirestoreAccounts();
         if (fbAccounts.length > 0) {
-          setState((prev) => {
-            const byEmail = new Map<string, UserAccount>();
-            for (const acc of fbAccounts) {
-              byEmail.set(acc.email.toLowerCase(), acc);
-            }
-            // Keep seed/existing non-conflicting entries if Firestore only has newly created accounts
-            for (const existing of prev.users) {
-              const key = existing.email.toLowerCase();
-              if (!byEmail.has(key)) {
-                byEmail.set(key, existing);
-              }
-            }
-            return {
-              ...prev,
-              users: Array.from(byEmail.values()),
-            };
-          });
+          // Firestore is the authoritative permanent store; never resurrect deleted seed accounts
+          setState((prev) => ({
+            ...prev,
+            users: fbAccounts,
+          }));
+        } else if (usersSnapshotRef.current.length > 0) {
+          // One-time bootstrap into an empty Firestore portal_accounts collection only when 0 accounts exist
+          const initialList = usersSnapshotRef.current;
+          await Promise.all(
+            initialList.map((acc) => saveFirestoreAccount(acc).catch(() => {}))
+          );
         }
         setAccountStorageStatus({
           mode: 'firebase',
@@ -2543,6 +2570,9 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                 kadepApprovedBy: currentUser.name,
                 kadepApprovedAt: nowLabel,
                 reviewFeedback: undefined,
+                reviewerDraftNote: undefined,
+                reviewerDraftSavedAt: undefined,
+                reviewerDraftSavedBy: undefined,
                 reviewComments: [commentEntry, ...(d.reviewComments ?? [])],
                 history: [
                   ...d.history,
@@ -2560,6 +2590,9 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               ...d,
               stage: 'draft',
               workflowSubStatus: 'revisi_kadep',
+              reviewerDraftNote: undefined,
+              reviewerDraftSavedAt: undefined,
+              reviewerDraftSavedBy: undefined,
               reviewFeedback: {
                 returnedBy: 'kadep',
                 reviewerName: currentUser.name,
@@ -2714,6 +2747,9 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                 approverWorkflowBy: currentUser.name,
                 approverWorkflowAt: nowLabel,
                 reviewFeedback: undefined,
+                reviewerDraftNote: undefined,
+                reviewerDraftSavedAt: undefined,
+                reviewerDraftSavedBy: undefined,
                 reviewComments: [commentEntry, ...(d.reviewComments ?? [])],
                 history: [
                   ...d.history,
@@ -2732,6 +2768,9 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               stage: returnStage,
               workflowSubStatus: 'revisi_kadiv',
               approverWorkflowApproved: false,
+              reviewerDraftNote: undefined,
+              reviewerDraftSavedAt: undefined,
+              reviewerDraftSavedBy: undefined,
               reviewFeedback: {
                 returnedBy: 'kadiv',
                 reviewerName: currentUser.name,
@@ -3070,6 +3109,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         target.kebijakanData?.revisionHistory ??
         [];
 
+      const prevDocNumber = target.docNumber;
       const prevRevRows =
         target.spoData?.revisionHistory ??
         target.kebijakanData?.revisionHistory ??
@@ -3080,12 +3120,11 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             ...target.spoData,
             docNumber: cleanNumber,
             revisionNumber: nextRevNum,
-            revisionHistory: nextRevHistory.map((row) => ({
-              ...row,
-              docNumber: isOfficialRevisionDocNumber(row.docNumber)
-                ? row.docNumber.trim()
-                : cleanNumber,
-            })),
+            revisionHistory: syncRevisionHistoryDocNumber(
+              nextRevHistory,
+              cleanNumber,
+              prevDocNumber
+            ),
           }
         : undefined;
 
@@ -3094,12 +3133,11 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             ...target.kebijakanData,
             docNumber: cleanNumber,
             revisionNumber: nextRevNum,
-            revisionHistory: nextRevHistory.map((row) => ({
-              ...row,
-              docNumber: isOfficialRevisionDocNumber(row.docNumber)
-                ? row.docNumber.trim()
-                : cleanNumber,
-            })),
+            revisionHistory: syncRevisionHistoryDocNumber(
+              nextRevHistory,
+              cleanNumber,
+              prevDocNumber
+            ),
           }
         : undefined;
 
@@ -3126,20 +3164,22 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           nextPdfName = buildTitleSyncedFileName(nextSpoData.title, target.pdfFileName, '.pdf');
           nextPdfBase64 = pdfRaw;
 
-          await putVaultFile({
-            key: buildDocFileVaultKey(docId, 'draft_word'),
-            fileName: nextWordName,
-            mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-            dataUrl: docxDataUrl,
-            updatedAt: nowLabel,
-          });
-          await putVaultFile({
-            key: buildDocFileVaultKey(docId, 'draft_pdf'),
-            fileName: nextPdfName,
-            mimeType: 'application/pdf',
-            dataUrl: pdfDataUri,
-            updatedAt: nowLabel,
-          });
+          await Promise.all([
+            putVaultFile({
+              key: buildDocFileVaultKey(docId, 'draft_word'),
+              fileName: nextWordName,
+              mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+              dataUrl: docxDataUrl,
+              updatedAt: nowLabel,
+            }),
+            putVaultFile({
+              key: buildDocFileVaultKey(docId, 'draft_pdf'),
+              fileName: nextPdfName,
+              mimeType: 'application/pdf',
+              dataUrl: pdfDataUri,
+              updatedAt: nowLabel,
+            }),
+          ]);
         } catch {
           // Keep metadata updated even if binary rebuild skips
         }
@@ -3156,20 +3196,22 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           nextPdfName = buildTitleSyncedFileName(nextKebijakanData.title, target.pdfFileName, '.pdf');
           nextPdfBase64 = pdfRaw;
 
-          await putVaultFile({
-            key: buildDocFileVaultKey(docId, 'draft_word'),
-            fileName: nextWordName,
-            mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-            dataUrl: docxDataUrl,
-            updatedAt: nowLabel,
-          });
-          await putVaultFile({
-            key: buildDocFileVaultKey(docId, 'draft_pdf'),
-            fileName: nextPdfName,
-            mimeType: 'application/pdf',
-            dataUrl: pdfDataUri,
-            updatedAt: nowLabel,
-          });
+          await Promise.all([
+            putVaultFile({
+              key: buildDocFileVaultKey(docId, 'draft_word'),
+              fileName: nextWordName,
+              mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+              dataUrl: docxDataUrl,
+              updatedAt: nowLabel,
+            }),
+            putVaultFile({
+              key: buildDocFileVaultKey(docId, 'draft_pdf'),
+              fileName: nextPdfName,
+              mimeType: 'application/pdf',
+              dataUrl: pdfDataUri,
+              updatedAt: nowLabel,
+            }),
+          ]);
         } catch {
           // Keep metadata updated even if binary rebuild skips
         }
@@ -3183,9 +3225,9 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           actor: currentUser,
           action: 'edit',
           timestamp: nowLabel,
-          previousStatus: doc.docNumber,
+          previousStatus: prevDocNumber,
           newStatus: cleanNumber,
-          details: `Admin QR menetapkan Nomor Dokumen resmi "${cleanNumber}", Nomor Revisi "${nextRevNum}", dan memperbarui Tabel Riwayat Perubahan (${nextRevHistory.length} baris).`,
+          details: `Admin QR mengubah Nomor Dokumen: "${prevDocNumber}" → "${cleanNumber}" (Revisi "${nextRevNum}") & menyinkronkan Tabel Riwayat Perubahan, Word, dan PDF pada ${formatWibDateTime(nowLabel)}.`,
         });
         const revisionAuditEntry =
           revisionHistoryChanges.length > 0
@@ -3212,6 +3254,8 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                   ...d,
                   docNumber: cleanNumber,
                   sequenceNumber: extractedSeq,
+                  docNumberUpdatedAt: nowLabel,
+                  pdfSyncVersion: (d.pdfSyncVersion ?? 0) + 1,
                   spoData: nextSpoData,
                   kebijakanData: nextKebijakanData,
                   wordFileName: nextWordName,
@@ -3226,7 +3270,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                       actorName: currentUser.name,
                       actorRole: currentUser.title,
                       timestamp: nowLabel,
-                      note: `Admin QR memperbarui Nomor Dokumen menjadi ${cleanNumber} (Rev. ${nextRevNum}) & Riwayat Perubahan.`,
+                      note: `Admin QR memperbarui Nomor Dokumen: "${prevDocNumber}" → "${cleanNumber}" (Rev. ${nextRevNum}) & menyinkronkan pratinjau PDF/Word.`,
                     },
                   ],
                 }
@@ -3240,10 +3284,23 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         };
       });
 
+      if (auth.currentUser && firebaseAdminRef.current) {
+        void saveFirestoreDocumentMetadata(
+          {
+            ...target,
+            docNumber: cleanNumber,
+            sequenceNumber: extractedSeq,
+            docNumberUpdatedAt: nowLabel,
+            pdfSyncVersion: (target.pdfSyncVersion ?? 0) + 1,
+          },
+          firebaseAdminRef.current
+        ).catch(() => {});
+      }
+
       addToast({
         type: 'success',
-        title: 'Penomoran & Riwayat Perubahan Diperbarui',
-        description: `Nomor resmi ${cleanNumber} (Revisi ${nextRevNum}) telah disimpan & berkas disinkronkan.`,
+        title: 'Penomoran & Pratinjau PDF Disinkronkan',
+        description: `Nomor resmi ${cleanNumber} (Revisi ${nextRevNum}) telah disimpan dan disinkronkan ke Word & PDF.`,
       });
       return { ok: true };
     },
@@ -3806,12 +3863,11 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           title: resolvedTitle,
           docNumber: cleanNumber,
           revisionNumber: nextRevNum,
-          revisionHistory: nextRevHistory.map((row) => ({
-            ...row,
-            docNumber: isOfficialRevisionDocNumber(row.docNumber)
-              ? row.docNumber.trim()
-              : cleanNumber,
-          })),
+          revisionHistory: syncRevisionHistoryDocNumber(
+            nextRevHistory,
+            cleanNumber,
+            target.docNumber
+          ),
         };
         revisionHistoryChanges = diffRevisionHistoryChanges(
           prevRevRows,
@@ -3849,12 +3905,11 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           revisionNumber: nextRevNum,
           includeUnitCodeTable: false,
           includeCodeReferenceTable: false,
-          revisionHistory: nextRevHistory.map((row) => ({
-            ...row,
-            docNumber: isOfficialRevisionDocNumber(row.docNumber)
-              ? row.docNumber.trim()
-              : cleanNumber,
-          })),
+          revisionHistory: syncRevisionHistoryDocNumber(
+            nextRevHistory,
+            cleanNumber,
+            target.docNumber
+          ),
           ...(hasQrDatePatch
             ? {
                 qrApprovalDateUpdatedBy: currentUser.name,
@@ -3956,7 +4011,10 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           timestamp: nowLabel,
           previousStatus: doc.docNumber,
           newStatus: cleanNumber,
-          details: `Admin QR menyunting dokumen (${doc.category}) di Tahap Review QR: ${noteText}`,
+          details:
+            doc.docNumber !== cleanNumber
+              ? `Admin QR mengubah Nomor Dokumen "${doc.docNumber}" → "${cleanNumber}" & memperbarui dokumen (${doc.category}) di Tahap Review QR pada ${formatWibDateTime(nowLabel)}: ${noteText}`
+              : `Admin QR menyunting dokumen (${doc.category}) di Tahap Review QR pada ${formatWibDateTime(nowLabel)}: ${noteText}`,
         });
         const revisionAuditEntry =
           revisionHistoryChanges.length > 0
@@ -4012,6 +4070,8 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                   ...d,
                   docNumber: cleanNumber,
                   sequenceNumber: extractedSeq,
+                  docNumberUpdatedAt: nowLabel,
+                  pdfSyncVersion: (d.pdfSyncVersion ?? 0) + 1,
                   title: payload.title?.trim() || d.title,
                   description: payload.description?.trim() || d.description,
                   additionalNotes:
@@ -4050,6 +4110,20 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           ].slice(0, 300),
         };
       });
+
+      if (auth.currentUser && firebaseAdminRef.current) {
+        void saveFirestoreDocumentMetadata(
+          {
+            ...target,
+            docNumber: cleanNumber,
+            sequenceNumber: extractedSeq,
+            title: payload.title?.trim() || target.title,
+            docNumberUpdatedAt: nowLabel,
+            pdfSyncVersion: (target.pdfSyncVersion ?? 0) + 1,
+          },
+          firebaseAdminRef.current
+        ).catch(() => {});
+      }
 
       addToast({
         type: 'success',
@@ -4203,6 +4277,9 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                     ? `Dokumen lolos Review QR. Silakan cetak untuk ${targetPolicy.signatureSummary}, lalu unggah hasil scan PDF bertanda tangan.`
                     : 'Dokumen lolos Review QR tanpa memerlukan tanda tangan manual. Siap dilakukan pemberian CC/UNCC, pencatatan UMAN, dan rilis resmi.'),
                 reviewFeedback: undefined,
+                reviewerDraftNote: undefined,
+                reviewerDraftSavedAt: undefined,
+                reviewerDraftSavedBy: undefined,
                 reviewComments: [qrCommentEntry, ...(doc.reviewComments ?? [])],
                 manualSignatures: {
                   kanit: {
@@ -4264,6 +4341,9 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               workflowSubStatus: 'revisi_qr',
               qrReviewedBy: currentUser.name,
               qrReviewedAt: nowLabel,
+              reviewerDraftNote: undefined,
+              reviewerDraftSavedAt: undefined,
+              reviewerDraftSavedBy: undefined,
               reviewFeedback: {
                 returnedBy: 'qr',
                 reviewerName: currentUser.name,
@@ -4307,6 +4387,82 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             : 'Dokumen tanpa TTD manual langsung masuk tahap Finalisasi & Rilis Admin QR.'
           : 'Catatan koreksi QR telah dikirim ke tahap sebelumnya untuk ditindaklanjuti.',
       });
+    },
+    [currentUser, state.documents, addToast]
+  );
+
+  const saveReviewerRevisionDraft: AppStoreValue['saveReviewerRevisionDraft'] = useCallback(
+    (docId, note) => {
+      if (!currentUser || !currentUser.active) {
+        return { ok: false, error: 'Sesi pengguna tidak aktif.' };
+      }
+      if (isDirekturUser(currentUser)) {
+        addToast({
+          type: 'warning',
+          title: 'Mode Baca Saja',
+          description: DIREKTUR_READONLY_MESSAGE,
+        });
+        return { ok: false, error: DIREKTUR_READONLY_MESSAGE };
+      }
+      const target = state.documents.find((d) => d.id === docId);
+      if (!target) return { ok: false, error: 'Dokumen tidak ditemukan.' };
+
+      const authorized =
+        (target.stage === 'kadep_review' && canApproveKadep(currentUser, target.unit)) ||
+        (target.stage === 'kadiv_review' && canApproveKadiv(currentUser, target.unit)) ||
+        (target.stage === 'qr_review' && currentUser.role === 'admin_qr');
+
+      if (!authorized) {
+        const error = 'Anda tidak memiliki wewenang menyimpan draft revisi pada tahap review ini.';
+        addToast({ type: 'warning', title: 'Akses Ditolak', description: error });
+        return { ok: false, error };
+      }
+
+      const nowLabel = currentUtcTimestamp();
+      const stageName =
+        target.stage === 'kadep_review'
+          ? 'Review KADEP'
+          : target.stage === 'kadiv_review'
+          ? 'Review KADIV'
+          : 'Review QR';
+      const trimmedNote = note.trim();
+
+      setState((prev) => {
+        const doc = prev.documents.find((d) => d.id === docId);
+        if (!doc) return prev;
+        const auditEntry = makeAuditEntry({
+          doc,
+          actor: currentUser,
+          action: 'review',
+          timestamp: nowLabel,
+          previousStatus: stageName,
+          newStatus: stageName,
+          details: `${currentUser.name} (${getRoleDisplayLabel(currentUser.role)}) menyimpan Draft Revisi pada ${stageName} tanpa mengubah tahap dokumen (${formatWibDateTime(nowLabel)}).${trimmedNote ? ` Catatan draft: ${trimmedNote}` : ''}`,
+        });
+
+        return {
+          ...prev,
+          documents: prev.documents.map((d) =>
+            d.id === docId
+              ? {
+                  ...d,
+                  reviewerDraftNote: note,
+                  reviewerDraftSavedAt: nowLabel,
+                  reviewerDraftSavedBy: currentUser.name,
+                }
+              : d
+          ),
+          auditLogs: [auditEntry, ...prev.auditLogs].slice(0, 300),
+        };
+      });
+
+      const wibSaved = formatWibDateTime(nowLabel);
+      addToast({
+        type: 'success',
+        title: 'Draft tersimpan',
+        description: `Disimpan pada ${wibSaved} tanpa mengubah tahap persetujuan dokumen.`,
+      });
+      return { ok: true, savedAt: nowLabel };
     },
     [currentUser, state.documents, addToast]
   );
@@ -6009,9 +6165,21 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             label: 'Sinkronisasi Cloud Aktif (Firebase Firestore)',
             detail: 'Semua akun tersimpan terpusat di Firebase Firestore dan langsung sinkron di seluruh PC & Vercel.',
           });
+          const nowLabel = currentUtcTimestamp();
+          const accAudit = makeAccountAuditEntry({
+            actor: currentUser,
+            action: 'create',
+            actionLabel: 'Tambah Akun',
+            targetAccount: createdUser,
+            previousStatus: '-',
+            newStatus: `${getRoleDisplayLabel(createdUser.role)} (Aktif)`,
+            timestamp: nowLabel,
+            details: `${currentUser.name} menambahkan akun permanen baru: ${createdUser.name} (${createdUser.email}, ${getRoleDisplayLabel(createdUser.role)}, Unit ${createdUser.unit}) pada ${formatWibDateTime(nowLabel)}.`,
+          });
           setState((prev) => ({
             ...prev,
             users: [createdUser, ...prev.users.filter((u) => u.email.toLowerCase() !== normalized)],
+            auditLogs: [accAudit, ...prev.auditLogs].slice(0, 300),
           }));
           // Best-effort mirror to backend API if also logged into server session
           if (authTokenRef.current) {
@@ -6079,9 +6247,21 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
         const createdUser = data.user;
         const serverAccounts = Array.isArray(data.accounts) ? data.accounts : null;
+        const nowLabel = currentUtcTimestamp();
+        const accAudit = makeAccountAuditEntry({
+          actor: currentUser,
+          action: 'create',
+          actionLabel: 'Tambah Akun',
+          targetAccount: createdUser,
+          previousStatus: '-',
+          newStatus: `${getRoleDisplayLabel(createdUser.role)} (Aktif)`,
+          timestamp: nowLabel,
+          details: `${currentUser.name} menambahkan akun permanen baru: ${createdUser.name} (${createdUser.email}, ${getRoleDisplayLabel(createdUser.role)}, Unit ${createdUser.unit}) pada ${formatWibDateTime(nowLabel)}.`,
+        });
         setState((prev) => ({
           ...prev,
           users: serverAccounts ?? [createdUser, ...prev.users],
+          auditLogs: [accAudit, ...prev.auditLogs].slice(0, 300),
         }));
         addToast({
           type: 'success',
@@ -6132,9 +6312,21 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         };
         try {
           await saveFirestoreAccount(updatedUser);
+          const nowLabel = currentUtcTimestamp();
+          const accAudit = makeAccountAuditEntry({
+            actor: currentUser,
+            action: 'edit',
+            actionLabel: 'Edit Akun',
+            targetAccount: updatedUser,
+            previousStatus: `${target.name} · ${getRoleDisplayLabel(target.role)} · ${target.unit}`,
+            newStatus: `${updatedUser.name} · ${getRoleDisplayLabel(updatedUser.role)} · ${updatedUser.unit}`,
+            timestamp: nowLabel,
+            details: `${currentUser.name} mengubah data akun ${updatedUser.email} (${target.name}/${getRoleDisplayLabel(target.role)}/${target.unit} → ${updatedUser.name}/${getRoleDisplayLabel(updatedUser.role)}/${updatedUser.unit}) pada ${formatWibDateTime(nowLabel)}.`,
+          });
           setState((prev) => ({
             ...prev,
             users: prev.users.map((u) => (u.id === userId ? updatedUser : u)),
+            auditLogs: [accAudit, ...prev.auditLogs].slice(0, 300),
           }));
           addToast({
             type: 'success',
@@ -6148,6 +6340,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         }
       }
 
+      const prevTarget = state.users.find((u) => u.id === userId);
       try {
         const res = await fetch(`/api/accounts/${encodeURIComponent(userId)}`, {
           method: 'PATCH',
@@ -6185,12 +6378,29 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           return { ok: false, error: errMsg };
         }
 
-        if (Array.isArray(data.accounts)) {
-          setState((prev) => ({
-            ...prev,
-            users: data.accounts!,
-          }));
-        }
+        const nowLabel = currentUtcTimestamp();
+        const accAudit = makeAccountAuditEntry({
+          actor: currentUser,
+          action: 'edit',
+          actionLabel: 'Edit Akun',
+          targetAccount: {
+            id: userId,
+            name: patch.name.trim(),
+            email: normalizedEmail,
+            unit: patch.unit,
+          },
+          previousStatus: prevTarget
+            ? `${prevTarget.name} · ${getRoleDisplayLabel(prevTarget.role)} · ${prevTarget.unit}`
+            : '-',
+          newStatus: `${patch.name.trim()} · ${getRoleDisplayLabel(patch.role)} · ${patch.unit}`,
+          timestamp: nowLabel,
+          details: `${currentUser.name} mengubah data akun ${normalizedEmail} (${prevTarget ? `${prevTarget.name}/${getRoleDisplayLabel(prevTarget.role)}/${prevTarget.unit}` : '-'} → ${patch.name.trim()}/${getRoleDisplayLabel(patch.role)}/${patch.unit}) pada ${formatWibDateTime(nowLabel)}.`,
+        });
+        setState((prev) => ({
+          ...prev,
+          users: Array.isArray(data.accounts) ? data.accounts : prev.users,
+          auditLogs: [accAudit, ...prev.auditLogs].slice(0, 300),
+        }));
         addToast({
           type: 'success',
           title: 'Data Akun Diperbarui',
@@ -6238,6 +6448,22 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           return { ok: false, error: errMsg };
         }
 
+        const nowLabel = currentUtcTimestamp();
+        const pwdAudit = makeAccountAuditEntry({
+          actor: currentUser,
+          action: 'edit',
+          actionLabel: 'Reset Kata Sandi',
+          targetAccount: target,
+          previousStatus: 'Kata sandi lama',
+          newStatus: 'Kata sandi direset',
+          timestamp: nowLabel,
+          details: `${currentUser.name} mereset kata sandi akun ${target.name} (${target.email}) pada ${formatWibDateTime(nowLabel)}.`,
+        });
+        setState((prev) => ({
+          ...prev,
+          auditLogs: [pwdAudit, ...prev.auditLogs].slice(0, 300),
+        }));
+
         addToast({
           type: 'success',
           title: 'Kata Sandi Direset',
@@ -6265,9 +6491,21 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       if (auth.currentUser && firebaseAdminRef.current) {
         try {
           await deleteFirestoreAccount(userId);
+          const nowLabel = currentUtcTimestamp();
+          const delAudit = makeAccountAuditEntry({
+            actor: currentUser,
+            action: 'status_change',
+            actionLabel: 'Hapus Akun',
+            targetAccount: target,
+            previousStatus: target.active ? 'Aktif' : 'Nonaktif',
+            newStatus: 'Dihapus Admin QR',
+            timestamp: nowLabel,
+            details: `${currentUser.name} menghapus akun ${target.name} (${target.email}, ${getRoleDisplayLabel(target.role)}, Unit ${target.unit}) secara permanen pada ${formatWibDateTime(nowLabel)}.`,
+          });
           setState((prev) => ({
             ...prev,
             users: prev.users.filter((u) => u.id !== userId),
+            auditLogs: [delAudit, ...prev.auditLogs].slice(0, 300),
           }));
           addToast({
             type: 'info',
@@ -6302,11 +6540,23 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           return { ok: false, error: msg };
         }
 
+        const nowLabel = currentUtcTimestamp();
+        const delAudit = makeAccountAuditEntry({
+          actor: currentUser,
+          action: 'status_change',
+          actionLabel: 'Hapus Akun',
+          targetAccount: target,
+          previousStatus: target.active ? 'Aktif' : 'Nonaktif',
+          newStatus: 'Dihapus Admin QR',
+          timestamp: nowLabel,
+          details: `${currentUser.name} menghapus akun ${target.name} (${target.email}, ${getRoleDisplayLabel(target.role)}, Unit ${target.unit}) secara permanen pada ${formatWibDateTime(nowLabel)}.`,
+        });
         setState((prev) => ({
           ...prev,
           users: Array.isArray(data.accounts)
             ? data.accounts
             : prev.users.filter((u) => u.id !== userId),
+          auditLogs: [delAudit, ...prev.auditLogs].slice(0, 300),
         }));
         addToast({
           type: 'info',
@@ -6336,14 +6586,27 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
       const target = state.users.find((u) => u.id === userId);
       if (!target) return { ok: false, error: 'Akun tidak ditemukan.' };
+      const nextActiveState = !target.active;
 
       if (auth.currentUser && firebaseAdminRef.current) {
-        const toggled: UserAccount = { ...target, active: !target.active };
+        const toggled: UserAccount = { ...target, active: nextActiveState };
         try {
           await saveFirestoreAccount(toggled);
+          const nowLabel = currentUtcTimestamp();
+          const toggleAudit = makeAccountAuditEntry({
+            actor: currentUser,
+            action: 'status_change',
+            actionLabel: nextActiveState ? 'Aktifkan Akun' : 'Nonaktifkan Akun',
+            targetAccount: target,
+            previousStatus: target.active ? 'Aktif' : 'Nonaktif',
+            newStatus: nextActiveState ? 'Aktif' : 'Nonaktif',
+            timestamp: nowLabel,
+            details: `${currentUser.name} ${nextActiveState ? 'mengaktifkan kembali' : 'menonaktifkan'} akun ${target.name} (${target.email}) pada ${formatWibDateTime(nowLabel)}. Riwayat dokumen dan audit log tetap utuh.`,
+          });
           setState((prev) => ({
             ...prev,
             users: prev.users.map((u) => (u.id === userId ? toggled : u)),
+            auditLogs: [toggleAudit, ...prev.auditLogs].slice(0, 300),
           }));
           addToast({
             type: 'info',
@@ -6362,7 +6625,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           method: 'PATCH',
           credentials: 'include',
           headers: buildAuthHeaders(true),
-          body: JSON.stringify({ active: !target.active }),
+          body: JSON.stringify({ active: nextActiveState }),
         });
         const data = (await res.json().catch(() => null)) as {
           ok?: boolean;
@@ -6379,12 +6642,22 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           return { ok: false, error: msg };
         }
 
-        if (Array.isArray(data.accounts)) {
-          setState((prev) => ({
-            ...prev,
-            users: data.accounts!,
-          }));
-        }
+        const nowLabel = currentUtcTimestamp();
+        const toggleAudit = makeAccountAuditEntry({
+          actor: currentUser,
+          action: 'status_change',
+          actionLabel: nextActiveState ? 'Aktifkan Akun' : 'Nonaktifkan Akun',
+          targetAccount: target,
+          previousStatus: target.active ? 'Aktif' : 'Nonaktif',
+          newStatus: nextActiveState ? 'Aktif' : 'Nonaktif',
+          timestamp: nowLabel,
+          details: `${currentUser.name} ${nextActiveState ? 'mengaktifkan kembali' : 'menonaktifkan'} akun ${target.name} (${target.email}) pada ${formatWibDateTime(nowLabel)}. Riwayat dokumen dan audit log tetap utuh.`,
+        });
+        setState((prev) => ({
+          ...prev,
+          users: Array.isArray(data.accounts) ? data.accounts : prev.users,
+          auditLogs: [toggleAudit, ...prev.auditLogs].slice(0, 300),
+        }));
         addToast({
           type: 'info',
           title: 'Status Akun Diperbarui',
@@ -7110,8 +7383,19 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const resetDemoData = useCallback(() => {
     if (guardDirekturMutation()) return;
     if (!currentUser || currentUser.role !== 'admin_qr') return;
-    const fresh: PersistedState = {
-      users: state.users.length > 0 ? state.users : createSeedUsers().map((u) => sealUserAccountCredentials(u)),
+    const nowLabel = currentUtcTimestamp();
+    const resetAudit = makeAccountAuditEntry({
+      actor: currentUser,
+      action: 'status_change',
+      actionLabel: 'Reset Data Demo',
+      targetAccount: currentUser,
+      previousStatus: 'Data Demo Portal',
+      newStatus: 'Reset Non-Akun',
+      timestamp: nowLabel,
+      details: `${currentUser.name} menjalankan Reset Data demo non-akun pada ${formatWibDateTime(nowLabel)}. Seluruh akun pengguna pada Daftar Akun tetap tersimpan permanen dan tidak berubah.`,
+    });
+    setState((prev) => ({
+      users: prev.users,
       documents: mergeMhknPenomoranDataset(createSeedDocuments().map(normalizeDocument)),
       masterUnits: DEFAULT_MASTER_UNITS,
       pokjaFiles: [],
@@ -7119,22 +7403,21 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       accreditation: createSeedAccreditation(),
       trainings: createSeedTrainings(),
       reminders: createSeedReminders(),
-      auditLogs: createSeedAuditLogs(),
-      syncConfig: state.syncConfig,
+      auditLogs: [resetAudit, ...createSeedAuditLogs()].slice(0, 300),
+      syncConfig: prev.syncConfig,
       syncLogs: [],
       workflowNotifications: [],
       dismissedNotificationIds: [],
       readNotificationIds: [],
-      activeUserId: currentUser?.id ?? null,
-    };
-    setState(fresh);
+      activeUserId: currentUser?.id ?? prev.activeUserId,
+    }));
     addToast({
       type: 'info',
-      title: 'Data Portal Direset',
+      title: 'Data Demo Non-Akun Direset',
       description:
-        'Seluruh dokumen dan log dikembalikan ke data awal Mayapada Hospital Kuningan (MHKN).',
+        'Dokumen dan log demo dikembalikan ke kondisi awal. Seluruh akun pengguna tetap tersimpan permanen.',
     });
-  }, [currentUser, state.syncConfig, addToast]);
+  }, [currentUser, addToast, guardDirekturMutation]);
 
   const value: AppStoreValue = {
     users: state.users,
@@ -7192,6 +7475,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     submitKadivDecision,
     submitApproverDecision,
     submitQrReview,
+    saveReviewerRevisionDraft,
     uploadSignedPackage,
     updateManualSignatureStatus,
     verifyAndReleaseDocument,

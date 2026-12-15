@@ -418,6 +418,15 @@ export interface HospitalDocument {
   approverEditedAt?: string;
   approverEditedBy?: string;
 
+  // Reviewer saved draft revision notes (saved without changing stage)
+  reviewerDraftNote?: string;
+  reviewerDraftSavedAt?: string;
+  reviewerDraftSavedBy?: string;
+
+  // Canonical document numbering & preview cache-busting version
+  docNumberUpdatedAt?: string;
+  pdfSyncVersion?: number;
+
   // Structured SPO & Kebijakan Data (when created via Direct Form Builder)
   spoData?: SpoDocumentData;
   kebijakanData?: KebijakanDocumentData;

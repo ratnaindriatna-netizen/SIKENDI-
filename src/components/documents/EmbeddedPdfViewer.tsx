@@ -17,6 +17,8 @@ import { base64ToUint8Array } from '../../utils/ccStampService';
 import {
   buildTitleSyncedFileName,
   getDocumentWorkflowPolicy,
+  getSyncedKebijakanData,
+  getSyncedSpoData,
 } from '../../utils/documentLogic';
 import { generateSpoPdfDataUri } from '../../utils/spoGenerator';
 import { generateKebijakanPdfDataUri } from '../../utils/kebijakanGenerator';
@@ -76,25 +78,35 @@ export const EmbeddedPdfViewer: React.FC<EmbeddedPdfViewerProps> = ({
       pdfBytesRef.current = null;
 
       try {
-        const storedBase64 =
+        const signedOrPostCcBase64 =
           (policy.requiresControlCopy && doc.ccCompleted
             ? doc.postCcPdfBase64 || (await resolveDocBinary(doc.id, 'post_cc_pdf'))
             : null) ||
           doc.signedPdfBase64 ||
-          (await resolveDocBinary(doc.id, 'signed_pdf')) ||
-          doc.pdfFileBase64 ||
-          doc.uploadedPdfBase64 ||
-          (await resolveDocBinary(doc.id, 'draft_pdf'));
+          (await resolveDocBinary(doc.id, 'signed_pdf'));
 
         let bytes: Uint8Array | null = null;
-        if (storedBase64) {
-          bytes = base64ToUint8Array(storedBase64);
-        } else if (doc.spoData) {
-          const spoDataUri = await generateSpoPdfDataUri(doc.spoData);
-          bytes = base64ToUint8Array(spoDataUri);
-        } else if (doc.kebijakanData) {
-          const kebijakanDataUri = await generateKebijakanPdfDataUri(doc.kebijakanData);
-          bytes = base64ToUint8Array(kebijakanDataUri);
+        if (signedOrPostCcBase64) {
+          bytes = base64ToUint8Array(signedOrPostCcBase64);
+        } else {
+          // Single source of truth: always render form-based SPO & Kebijakan PDF fresh from canonical docNumber
+          const syncedSpo = getSyncedSpoData(doc);
+          const syncedKebijakan = getSyncedKebijakanData(doc);
+          if (syncedSpo) {
+            const spoDataUri = await generateSpoPdfDataUri(syncedSpo);
+            bytes = base64ToUint8Array(spoDataUri);
+          } else if (syncedKebijakan) {
+            const kebijakanDataUri = await generateKebijakanPdfDataUri(syncedKebijakan);
+            bytes = base64ToUint8Array(kebijakanDataUri);
+          } else {
+            const draftBase64 =
+              doc.pdfFileBase64 ||
+              doc.uploadedPdfBase64 ||
+              (await resolveDocBinary(doc.id, 'draft_pdf'));
+            if (draftBase64) {
+              bytes = base64ToUint8Array(draftBase64);
+            }
+          }
         }
 
         if (cancelled) return;
@@ -174,6 +186,8 @@ export const EmbeddedPdfViewer: React.FC<EmbeddedPdfViewerProps> = ({
     doc.kebijakanData,
     doc.stage,
     doc.version,
+    doc.pdfSyncVersion,
+    doc.docNumberUpdatedAt,
     latestRevisionCount,
     historyCount,
     policy.requiresControlCopy,
@@ -376,7 +390,7 @@ export const EmbeddedPdfViewer: React.FC<EmbeddedPdfViewerProps> = ({
         <div className={`${heightClassName} bg-slate-200/75 p-4 flex items-center justify-center`}>
           <div className="flex flex-col items-center gap-2 text-slate-600">
             <Loader2 className="w-6 h-6 animate-spin text-teal-700" />
-            <p className="text-xs font-medium">Memuat file PDF yang diunggah...</p>
+            <p className="text-xs font-medium">Memperbarui pratinjau...</p>
           </div>
         </div>
       ) : noPdfUploaded ? (

@@ -1904,6 +1904,238 @@ test('Tabel Riwayat Perubahan RBAC: Nomor Dokumen locked to Admin QR, Nomor Revi
   }
 });
 
+test('Bagian 1: Akun permanen (anti-reset pada outage, deaktif blok login tanpa hapus riwayat, Reset Data 2-langkah & Audit Log WIB)', async () => {
+  const kvMemory = new Map<string, string>();
+  let failKvReads = false;
+
+  const mockKvFetch: typeof fetch = async (_input, init) => {
+    const cmd = JSON.parse(String(init?.body ?? '[]')) as string[];
+    if (cmd[0] === 'GET') {
+      if (failKvReads) {
+        return new Response(JSON.stringify({ error: 'temporary outage' }), { status: 503 });
+      }
+      return new Response(JSON.stringify({ result: kvMemory.get(cmd[1]) ?? null }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (cmd[0] === 'SET') {
+      kvMemory.set(cmd[1], cmd[2]);
+      return new Response(JSON.stringify({ result: 'OK' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    return new Response(JSON.stringify({ error: 'unsupported' }), { status: 400 });
+  };
+
+  const kvConfig = { url: 'https://kv-perm.upstash.io', token: 'perm-test-token-123456' };
+  const storeA = new ServerAccountStore({ isReadOnlyRuntime: true, kvConfig, fetchImpl: mockKvFetch });
+
+  // 1. Admin QR creates a permanent account
+  const created = await storeA.createAccount({
+    name: 'dr. Permanen Test',
+    email: 'permanen.test@mayapadahospital.com',
+    password: 'StrongPass#2026',
+    role: 'kadep',
+    positionLevel: 'kadept',
+    title: 'Kepala Departemen IGD',
+    unit: 'IGD',
+    managedUnits: ['IGD'],
+  });
+  assert.equal(created.ok, true);
+  if (!created.ok) return;
+
+  // 2. Transient cloud read outage must NOT overwrite existing cached accounts with seed data
+  failKvReads = true;
+  const usersDuringOutage = await storeA.listPublicAccounts(true);
+  assert.ok(
+    usersDuringOutage.some((u) => u.email === 'permanen.test@mayapadahospital.com'),
+    'Transient cloud outage must preserve existing accounts instead of resetting to seed'
+  );
+
+  // 3. After cloud recovers & fresh instance boots (simulating reload / next day / another device), account still logs in
+  failKvReads = false;
+  const storeNextDay = new ServerAccountStore({ isReadOnlyRuntime: true, kvConfig, fetchImpl: mockKvFetch });
+  const loginRes = await storeNextDay.authenticate({
+    email: 'permanen.test@mayapadahospital.com',
+    password: 'StrongPass#2026',
+    selectedRole: 'kadep',
+    clientKey: 'next-day-device',
+  });
+  assert.equal(loginRes.ok, true);
+
+  // 4. Deactivating account blocks login while keeping record intact in storage for document & audit history
+  const deactivated = await storeNextDay.updateAccount(created.user.id, 'usr-admin-qr', { active: false });
+  assert.equal(deactivated.ok, true);
+  const blockedLogin = await storeNextDay.authenticate({
+    email: 'permanen.test@mayapadahospital.com',
+    password: 'StrongPass#2026',
+    selectedRole: 'kadep',
+    clientKey: 'next-day-device-2',
+  });
+  assert.equal(blockedLogin.ok, false);
+  const stillStored = (await storeNextDay.listPublicAccounts(true)).find((u) => u.id === created.user.id);
+  assert.ok(stillStored, 'Deactivated account must stay in storage so document history remains intact');
+  assert.equal(stillStored.active, false);
+
+  // 5. Verify Reset Data two-step confirmation dialog and account preservation + Audit Log WIB
+  const layoutSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/LayoutShell.tsx'), 'utf8');
+  const appStoreSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/context/AppStore.tsx'), 'utf8');
+  assert.ok(layoutSrc.includes('resetModalStep'), 'LayoutShell must enforce 2-step Reset Data confirmation');
+  assert.ok(
+    layoutSrc.includes('tidak menghapus') || layoutSrc.includes('tidak akan menghapus'),
+    'Reset Data dialog must clearly warn that accounts are never deleted'
+  );
+  assert.ok(appStoreSrc.includes('users: prev.users'), 'resetDemoData must unconditionally preserve prev.users');
+  assert.ok(appStoreSrc.includes('makeAccountAuditEntry'), 'AppStore must log all account mutations in Audit Log');
+});
+
+test('Bagian 2: Bagian Review memiliki 3 tombol aksi sejajar (Simpan Draft Revisi, Kembalikan ke Kanit, Setujui Dokumen + konfirmasi) dan tombol Edit Lengkap dihapus', () => {
+  const queueSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/documents/ApprovalQueueTab.tsx'),
+    'utf8'
+  );
+  const appStoreSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/context/AppStore.tsx'),
+    'utf8'
+  );
+
+  // Zero "Edit Lengkap" left in ApprovalQueueTab
+  assert.equal(
+    queueSrc.includes('Edit Lengkap'),
+    false,
+    'Tombol atau label "Edit Lengkap" tidak boleh tersisa di bagian Review'
+  );
+
+  // All 3 required action buttons present across all 3 review stages (Stage 2A, Stage 2B, Stage 3)
+  assert.equal((queueSrc.match(/Simpan Draft Revisi/g) || []).length, 3);
+  assert.equal((queueSrc.match(/Kembalikan ke Kanit/g) || []).length, 3);
+  assert.equal((queueSrc.match(/<span>Setujui Dokumen<\/span>/g) || []).length, 3);
+
+  // Saved draft confirmation + WIB timestamp + approval confirmation dialog
+  assert.ok(queueSrc.includes('Draft tersimpan'), 'Must display Draft tersimpan confirmation');
+  assert.ok(queueSrc.includes('Konfirmasi Persetujuan Dokumen'), 'Must show confirmation dialog before approving');
+  assert.ok(queueSrc.includes('Ya, Setujui Dokumen'), 'Confirmation dialog must confirm before approving');
+
+  // AppStore saveReviewerRevisionDraft keeps stage unchanged, blocks Direktur, and records Audit Log in WIB
+  assert.ok(appStoreSrc.includes('const saveReviewerRevisionDraft'), 'AppStore must implement saveReviewerRevisionDraft');
+  assert.ok(appStoreSrc.includes('isDirekturUser(currentUser)'), 'Direktur must remain blocked from review actions');
+});
+
+test('Bagian 3: Sinkronisasi tunggal Nomor Dokumen ke tabel riwayat perubahan, pratinjau PDF, dan unduhan Word/PDF', async () => {
+  const {
+    resolveCanonicalDocNumber,
+    syncRevisionHistoryDocNumber,
+    getSyncedSpoData,
+    getSyncedKebijakanData,
+  } = await import('./documentLogic');
+
+  // 1. Draft doc still waiting for QR numbering keeps waiting label
+  const draftSpoDoc = makeDraftKebijakanDoc({
+    id: 'doc-sync-spo-1',
+    category: 'SPO',
+    docNumber: 'Menunggu Penomoran QR',
+    kebijakanData: undefined,
+    spoData: {
+      title: 'SPO Hand Hygiene',
+      docNumber: 'Menunggu Penomoran QR',
+      unit: 'IGD',
+      issueDate: '2026-12-10',
+      effectiveDate: '2026-12-14',
+      revisionNumber: '00',
+      level: 'Department',
+      spoCategory: 'Clinical',
+      preparedBy: { name: 'Kanit IGD', title: 'Kepala Unit IGD' },
+      approvedBy: { name: 'Kadep Medis', title: 'Kepala Departemen Medis' },
+      establishedBy: { name: 'Direktur', title: 'Hospital Director' },
+      definition: 'Definisi cuci tangan.',
+      purpose: 'Mencegah infeksi.',
+      policy: 'Kebijakan PPI.',
+      procedure: '1. Basahi tangan.\n2. Gunakan sabun.',
+      relatedUnits: 'IGD',
+      references: 'WHO 2009',
+      relatedDocuments: 'Nil',
+      revisionHistory: [
+        { id: 'r1', docNumber: '', revisionNumber: '00', changeSummary: 'Dokumen Baru' },
+      ],
+    },
+  });
+  assert.equal(resolveCanonicalDocNumber(draftSpoDoc), 'Menunggu Penomoran QR');
+
+  // 2. Once Admin QR assigns official number, canonical docNumber & revisionHistory rows sync automatically
+  const numberedSpoDoc: HospitalDocument = {
+    ...draftSpoDoc,
+    docNumber: '015/SPO/IGD/MHKN/2026',
+  };
+  const synced1 = getSyncedSpoData(numberedSpoDoc);
+  assert.ok(synced1);
+  assert.equal(synced1.docNumber, '015/SPO/IGD/MHKN/2026');
+  assert.equal(synced1.revisionHistory[0].docNumber, '015/SPO/IGD/MHKN/2026');
+
+  // 3. When Admin QR later changes the official number, matching revisionHistory rows update cleanly
+  const updatedRows = syncRevisionHistoryDocNumber(
+    synced1.revisionHistory,
+    '016/SPO/IGD/MHKN/2026',
+    '015/SPO/IGD/MHKN/2026'
+  );
+  assert.equal(updatedRows[0].docNumber, '016/SPO/IGD/MHKN/2026');
+
+  // 4. Same single-source-of-truth guarantee for Kebijakan
+  const numberedKbDoc = makeDraftKebijakanDoc({
+    id: 'doc-sync-kb-1',
+    category: 'Kebijakan',
+    docNumber: '008/KEB/LGL/MHKN/2026',
+    kebijakanData: {
+      title: 'Kebijakan Kendali Dokumen',
+      docNumber: 'Menunggu Penomoran QR',
+      unit: 'Legal',
+      issueDate: '2026-12-10',
+      effectiveDate: '2026-12-14',
+      lastReviewDate: '2026-12-14',
+      reviewCycle: '3 Tahun',
+      replacesTitle: 'Nil',
+      replacesDate: 'Nil',
+      revisionNumber: '00',
+      level: 'Organization',
+      kebijakanCategory: 'Regulatory',
+      preparedBy: { name: 'Kanit Legal', title: 'Kepala Unit Legal' },
+      reviewedBy: { name: 'Kadiv Legal', title: 'Kepala Divisi Legal' },
+      approvedBy: { name: 'Direktur', title: 'Hospital Director' },
+      policyStatement: 'Pernyataan kebijakan.',
+      purpose: 'Tujuan.',
+      scope: 'Ruang lingkup.',
+      definition: 'Definisi.',
+      responsibility: 'Tanggung jawab.',
+      procedure: 'Prosedur.',
+      relatedUnits: 'Semua Unit',
+      references: 'Regulasi Kemenkes',
+      attachments: 'Nil',
+      revisionHistory: [
+        { id: 'kr1', docNumber: 'Menunggu Penomoran QR', revisionNumber: '00', changeSummary: 'Terbitan awal' },
+      ],
+    },
+  });
+  const syncedKb = getSyncedKebijakanData(numberedKbDoc);
+  assert.ok(syncedKb);
+  assert.equal(syncedKb.docNumber, '008/KEB/LGL/MHKN/2026');
+  assert.equal(syncedKb.revisionHistory[0].docNumber, '008/KEB/LGL/MHKN/2026');
+
+  // 5. Verify all PDF viewers & downloaders use synced data and show "Memperbarui pratinjau..."
+  for (const relPath of [
+    'src/components/documents/EmbeddedPdfViewer.tsx',
+    'src/components/documents/PdfPreviewModal.tsx',
+    'src/components/documents/DocumentDetailModal.tsx',
+    'src/components/documents/ApprovalQueueTab.tsx',
+  ]) {
+    const src = fs.readFileSync(path.resolve(process.cwd(), relPath), 'utf8');
+    assert.ok(src.includes('getSyncedSpoData'), `${relPath} must use getSyncedSpoData`);
+    assert.ok(src.includes('getSyncedKebijakanData'), `${relPath} must use getSyncedKebijakanData`);
+    assert.ok(src.includes('Memperbarui pratinjau...'), `${relPath} must show Memperbarui pratinjau... indicator`);
+  }
+});
+
+
 
 
 

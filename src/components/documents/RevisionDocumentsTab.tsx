@@ -29,6 +29,8 @@ import {
   getDocumentWorkflowPolicy,
   getInitialSubmissionStage,
   getRegulationFolderLabel,
+  getSyncedKebijakanData,
+  getSyncedSpoData,
 } from '../../utils/documentLogic';
 import {
   generateSpoDocxBlob,
@@ -263,22 +265,24 @@ export const RevisionDocumentsTab: React.FC = () => {
 
   const handleDownloadCurrentWord = async (doc: HospitalDocument) => {
     const fileName = buildTitleSyncedFileName(doc.title, doc.wordFileName, '.docx');
+    const syncedSpo = getSyncedSpoData(doc);
+    if (syncedSpo) {
+      const blob = await generateSpoDocxBlob(syncedSpo);
+      triggerBlobDownload(blob, fileName);
+      return;
+    }
+    const syncedKebijakan = getSyncedKebijakanData(doc);
+    if (syncedKebijakan) {
+      const blob = await generateKebijakanDocxBlob(syncedKebijakan);
+      triggerBlobDownload(blob, fileName);
+      return;
+    }
     const bin = doc.wordFileBase64 || (await resolveDocBinary(doc.id, 'draft_word'));
     if (bin) {
       const dataUrl = bin.startsWith('data:')
         ? bin
         : `data:application/vnd.openxmlformats-officedocument.wordprocessingml.document;base64,${bin}`;
       triggerFileDownloadFromDataUrl(dataUrl, fileName);
-      return;
-    }
-    if (doc.spoData) {
-      const blob = await generateSpoDocxBlob(doc.spoData);
-      triggerBlobDownload(blob, fileName);
-      return;
-    }
-    if (doc.kebijakanData) {
-      const blob = await generateKebijakanDocxBlob(doc.kebijakanData);
-      triggerBlobDownload(blob, fileName);
       return;
     }
     addToast({
@@ -290,6 +294,18 @@ export const RevisionDocumentsTab: React.FC = () => {
 
   const handleDownloadCurrentPdf = async (doc: HospitalDocument) => {
     const fileName = buildTitleSyncedFileName(doc.title, doc.pdfFileName, '.pdf');
+    const syncedSpo = getSyncedSpoData(doc);
+    if (syncedSpo) {
+      const dataUri = await generateSpoPdfDataUri(syncedSpo);
+      triggerFileDownloadFromDataUrl(dataUri, fileName);
+      return;
+    }
+    const syncedKebijakan = getSyncedKebijakanData(doc);
+    if (syncedKebijakan) {
+      const dataUri = await generateKebijakanPdfDataUri(syncedKebijakan);
+      triggerFileDownloadFromDataUrl(dataUri, fileName);
+      return;
+    }
     const bin =
       doc.pdfFileBase64 ||
       doc.uploadedPdfBase64 ||
@@ -297,16 +313,6 @@ export const RevisionDocumentsTab: React.FC = () => {
     if (bin) {
       const dataUrl = bin.startsWith('data:') ? bin : `data:application/pdf;base64,${bin}`;
       triggerFileDownloadFromDataUrl(dataUrl, fileName);
-      return;
-    }
-    if (doc.spoData) {
-      const dataUri = await generateSpoPdfDataUri(doc.spoData);
-      triggerFileDownloadFromDataUrl(dataUri, fileName);
-      return;
-    }
-    if (doc.kebijakanData) {
-      const dataUri = await generateKebijakanPdfDataUri(doc.kebijakanData);
-      triggerFileDownloadFromDataUrl(dataUri, fileName);
       return;
     }
     addToast({

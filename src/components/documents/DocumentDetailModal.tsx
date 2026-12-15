@@ -37,7 +37,11 @@ import {
   getDocumentCategoryLabel,
   getDocumentWorkflowPolicy,
   getReleaseMilestones,
+  getSyncedKebijakanData,
+  getSyncedSpoData,
+  isOfficialRevisionDocNumber,
   MANUAL_SIGNATURE_STATUS_LABELS,
+  resolveCanonicalDocNumber,
 } from '../../utils/documentLogic';
 import {
   generateSpoDocxBlob,
@@ -156,13 +160,16 @@ export const DocumentDetailModal: React.FC<DocumentDetailModalProps> = ({
       setEditTitle(doc.title);
       setEditDesc(doc.description);
       setEditExpiry(doc.expiryDate);
-      setQrDocNumber(doc.docNumber);
+      const canonicalNum = resolveCanonicalDocNumber(doc);
+      setQrDocNumber(canonicalNum);
       const revNum = doc.spoData?.revisionNumber ?? doc.kebijakanData?.revisionNumber ?? '00';
+      const syncedSpo = getSyncedSpoData(doc);
+      const syncedKb = getSyncedKebijakanData(doc);
       const existingRows =
-        doc.spoData?.revisionHistory?.length
-          ? doc.spoData.revisionHistory
-          : doc.kebijakanData?.revisionHistory?.length
-          ? doc.kebijakanData.revisionHistory
+        syncedSpo?.revisionHistory?.length
+          ? syncedSpo.revisionHistory
+          : syncedKb?.revisionHistory?.length
+          ? syncedKb.revisionHistory
           : null;
       setQrRevisionNumber(revNum);
       setQrRevisionRows(
@@ -171,14 +178,14 @@ export const DocumentDetailModal: React.FC<DocumentDetailModalProps> = ({
           : [
               {
                 id: `rev-${Date.now()}`,
-                docNumber: doc.docNumber,
+                docNumber: isOfficialRevisionDocNumber(canonicalNum) ? canonicalNum : '',
                 revisionNumber: revNum,
                 changeSummary: 'Dokumen Baru',
               },
             ]
       );
     }
-  }, [doc?.id, initialTab]);
+  }, [doc?.id, doc?.docNumber, doc?.pdfSyncVersion, doc?.docNumberUpdatedAt, initialTab]);
 
   // Escape key closes modal
   useEffect(() => {
@@ -273,38 +280,46 @@ export const DocumentDetailModal: React.FC<DocumentDetailModalProps> = ({
         doc.wordFileName,
       '.docx'
     );
-    const resolved =
+    const postCcOrFinalWord =
       (policy.requiresControlCopy && doc.ccCompleted
         ? doc.postCcWordBase64 || (await resolveDocBinary(doc.id, 'post_cc_word'))
         : null) ||
       doc.finalWordBase64 ||
-      (await resolveDocBinary(doc.id, 'final_word')) ||
-      doc.wordFileBase64 ||
-      (await resolveDocBinary(doc.id, 'draft_word'));
-    if (resolved) {
-      const dataUrl = resolved.startsWith('data:')
-        ? resolved
-        : `data:application/vnd.openxmlformats-officedocument.wordprocessingml.document;base64,${resolved}`;
+      (await resolveDocBinary(doc.id, 'final_word'));
+    const syncedSpo = getSyncedSpoData(doc);
+    const syncedKebijakan = getSyncedKebijakanData(doc);
+    if (postCcOrFinalWord) {
+      const dataUrl = postCcOrFinalWord.startsWith('data:')
+        ? postCcOrFinalWord
+        : `data:application/vnd.openxmlformats-officedocument.wordprocessingml.document;base64,${postCcOrFinalWord}`;
       triggerFileDownloadFromDataUrl(dataUrl, fileName);
-    } else if (doc.spoData) {
-      const blob = await generateSpoDocxBlob(doc.spoData);
+    } else if (syncedSpo) {
+      const blob = await generateSpoDocxBlob(syncedSpo);
       triggerBlobDownload(blob, fileName);
-    } else if (doc.kebijakanData) {
-      const blob = await generateKebijakanDocxBlob(doc.kebijakanData);
+    } else if (syncedKebijakan) {
+      const blob = await generateKebijakanDocxBlob(syncedKebijakan);
       triggerBlobDownload(blob, fileName);
     } else {
-      const { generateOfficialTemplateDocxBlob } = await import(
-        '../../utils/officialTemplateDocxGenerator'
-      );
-      const { blob } = await generateOfficialTemplateDocxBlob({
-        category: doc.category,
-        subcategory: doc.documentSubcategory,
-        unit: doc.unit,
-        title: doc.title,
-        docNumber: doc.docNumber,
-        programPicName: doc.programPicName,
-      });
-      triggerBlobDownload(blob, fileName);
+      const draftWord = doc.wordFileBase64 || (await resolveDocBinary(doc.id, 'draft_word'));
+      if (draftWord) {
+        const dataUrl = draftWord.startsWith('data:')
+          ? draftWord
+          : `data:application/vnd.openxmlformats-officedocument.wordprocessingml.document;base64,${draftWord}`;
+        triggerFileDownloadFromDataUrl(dataUrl, fileName);
+      } else {
+        const { generateOfficialTemplateDocxBlob } = await import(
+          '../../utils/officialTemplateDocxGenerator'
+        );
+        const { blob } = await generateOfficialTemplateDocxBlob({
+          category: doc.category,
+          subcategory: doc.documentSubcategory,
+          unit: doc.unit,
+          title: doc.title,
+          docNumber: resolveCanonicalDocNumber(doc),
+          programPicName: doc.programPicName,
+        });
+        triggerBlobDownload(blob, fileName);
+      }
     }
 
     addToast({
@@ -322,18 +337,17 @@ export const DocumentDetailModal: React.FC<DocumentDetailModalProps> = ({
         doc.pdfFileName,
       '.pdf'
     );
-    const base64 =
+    const signedOrPostCcPdf =
       (policy.requiresControlCopy && doc.ccCompleted
         ? doc.postCcPdfBase64 || (await resolveDocBinary(doc.id, 'post_cc_pdf'))
         : null) ||
       doc.signedPdfBase64 ||
-      (await resolveDocBinary(doc.id, 'signed_pdf')) ||
-      doc.pdfFileBase64 ||
-      doc.uploadedPdfBase64 ||
-      (await resolveDocBinary(doc.id, 'draft_pdf'));
-    if (base64) {
+      (await resolveDocBinary(doc.id, 'signed_pdf'));
+    if (signedOrPostCcPdf) {
       recordDocumentAccess(doc.id, 'download');
-      const dataUrl = base64.startsWith('data:') ? base64 : `data:application/pdf;base64,${base64}`;
+      const dataUrl = signedOrPostCcPdf.startsWith('data:')
+        ? signedOrPostCcPdf
+        : `data:application/pdf;base64,${signedOrPostCcPdf}`;
       triggerFileDownloadFromDataUrl(dataUrl, fileName);
       addToast({
         type: 'success',
@@ -342,9 +356,10 @@ export const DocumentDetailModal: React.FC<DocumentDetailModalProps> = ({
       });
       return;
     }
-    if (doc.spoData) {
+    const syncedSpo = getSyncedSpoData(doc);
+    if (syncedSpo) {
       recordDocumentAccess(doc.id, 'download');
-      const dataUri = await generateSpoPdfDataUri(doc.spoData);
+      const dataUri = await generateSpoPdfDataUri(syncedSpo);
       triggerFileDownloadFromDataUrl(dataUri, fileName);
       addToast({
         type: 'success',
@@ -353,13 +368,29 @@ export const DocumentDetailModal: React.FC<DocumentDetailModalProps> = ({
       });
       return;
     }
-    if (doc.kebijakanData) {
+    const syncedKebijakan = getSyncedKebijakanData(doc);
+    if (syncedKebijakan) {
       recordDocumentAccess(doc.id, 'download');
-      const dataUri = await generateKebijakanPdfDataUri(doc.kebijakanData);
+      const dataUri = await generateKebijakanPdfDataUri(syncedKebijakan);
       triggerFileDownloadFromDataUrl(dataUri, fileName);
       addToast({
         type: 'success',
         title: 'Berkas PDF Kebijakan Diunduh',
+        description: `${fileName} dicatat pada Document Audit Log.`,
+      });
+      return;
+    }
+    const draftPdf =
+      doc.pdfFileBase64 ||
+      doc.uploadedPdfBase64 ||
+      (await resolveDocBinary(doc.id, 'draft_pdf'));
+    if (draftPdf) {
+      recordDocumentAccess(doc.id, 'download');
+      const dataUrl = draftPdf.startsWith('data:') ? draftPdf : `data:application/pdf;base64,${draftPdf}`;
+      triggerFileDownloadFromDataUrl(dataUrl, fileName);
+      addToast({
+        type: 'success',
+        title: 'Berkas PDF Diunduh',
         description: `${fileName} dicatat pada Document Audit Log.`,
       });
       return;
@@ -932,7 +963,7 @@ export const DocumentDetailModal: React.FC<DocumentDetailModalProps> = ({
                       className="inline-flex items-center gap-1.5 rounded-full bg-indigo-700 px-4 py-1.5 text-xs font-semibold text-white hover:bg-indigo-800 disabled:opacity-50"
                     >
                       {savingQrMeta ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
-                      <span>Simpan Penomoran &amp; Riwayat Resmi</span>
+                      <span>{savingQrMeta ? 'Memperbarui pratinjau...' : 'Simpan Penomoran & Riwayat Resmi'}</span>
                     </button>
                   </div>
                 </form>
@@ -1521,10 +1552,14 @@ export const DocumentDetailModal: React.FC<DocumentDetailModalProps> = ({
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100">
-                          {doc.spoData.revisionHistory.map((row, i) => (
+                          {(getSyncedSpoData(doc)?.revisionHistory ?? doc.spoData.revisionHistory).map((row, i) => (
                             <tr key={row.id || i}>
                               <td className="py-2 px-3 font-mono font-semibold text-slate-800">
-                                {row.docNumber?.trim() || 'Menunggu penomoran QR'}
+                                {isOfficialRevisionDocNumber(row.docNumber)
+                                  ? row.docNumber.trim()
+                                  : isOfficialRevisionDocNumber(resolveCanonicalDocNumber(doc))
+                                  ? resolveCanonicalDocNumber(doc)
+                                  : 'Menunggu penomoran QR'}
                               </td>
                               <td className="py-2 px-3 font-mono text-slate-600">
                                 {row.revisionNumber}

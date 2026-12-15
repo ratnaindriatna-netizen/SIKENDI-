@@ -7,6 +7,7 @@ import type {
   ExpiryAlertWindow,
   HospitalDocument,
   HospitalUnit,
+  KebijakanDocumentData,
   LegacyUserRole,
   LifecycleStage,
   MainModule,
@@ -18,6 +19,7 @@ import type {
   QrTraining,
   ReleaseMilestoneItem,
   SmartSearchResponse,
+  SpoDocumentData,
   SpoRevisionRow,
   UmandRecord,
   UnitMasterEntry,
@@ -681,6 +683,100 @@ export function isOfficialRevisionDocNumber(value?: string | null): boolean {
   const normalized = (value ?? '').trim();
   if (!normalized) return false;
   return !NON_OFFICIAL_DOC_NUMBER_VALUES.has(normalized.toLowerCase());
+}
+
+/**
+ * Single source of truth for a document's canonical Nomor Dokumen.
+ * Returns the official QR-assigned number when present, or the pending placeholder
+ * ONLY when no official number has been assigned yet.
+ */
+export function resolveCanonicalDocNumber(
+  doc: Pick<HospitalDocument, 'docNumber' | 'spoData' | 'kebijakanData'>
+): string {
+  if (isOfficialRevisionDocNumber(doc.docNumber)) {
+    return doc.docNumber.trim();
+  }
+  if (doc.spoData && isOfficialRevisionDocNumber(doc.spoData.docNumber)) {
+    return doc.spoData.docNumber.trim();
+  }
+  if (doc.kebijakanData && isOfficialRevisionDocNumber(doc.kebijakanData.docNumber)) {
+    return doc.kebijakanData.docNumber.trim();
+  }
+  return PENDING_DOC_NUMBER_LABEL;
+}
+
+/**
+ * Synchronizes Tabel Riwayat Perubahan rows with the canonical document number:
+ * - When QR assigns a new official number, fills empty/placeholder rows AND updates
+ *   rows that held the previous official number being replaced.
+ * - When no official number exists yet, keeps unnumbered rows empty.
+ */
+export function syncRevisionHistoryDocNumber(
+  rows: SpoRevisionRow[] = [],
+  canonicalDocNumber: string,
+  previousDocNumber?: string
+): SpoRevisionRow[] {
+  const hasOfficialNew = isOfficialRevisionDocNumber(canonicalDocNumber);
+  const cleanNew = hasOfficialNew ? canonicalDocNumber.trim() : '';
+  const cleanPrev = isOfficialRevisionDocNumber(previousDocNumber)
+    ? (previousDocNumber ?? '').trim()
+    : '';
+
+  return rows.map((row) => {
+    const rowNum = (row.docNumber ?? '').trim();
+    if (!hasOfficialNew) {
+      return {
+        ...row,
+        docNumber: isOfficialRevisionDocNumber(rowNum) ? rowNum : '',
+      };
+    }
+    if (!isOfficialRevisionDocNumber(rowNum) || (cleanPrev && rowNum === cleanPrev)) {
+      return {
+        ...row,
+        docNumber: cleanNew,
+      };
+    }
+    return {
+      ...row,
+      docNumber: rowNum,
+    };
+  });
+}
+
+/**
+ * Returns SPO structured data strictly synchronized with the document's canonical Nomor Dokumen
+ * so header, footer, Tabel Riwayat Perubahan, Word (.docx), and PDF (.pdf) always match.
+ */
+export function getSyncedSpoData(doc: HospitalDocument): SpoDocumentData | undefined {
+  if (!doc.spoData) return undefined;
+  const canonical = resolveCanonicalDocNumber(doc);
+  return {
+    ...doc.spoData,
+    docNumber: canonical,
+    revisionHistory: syncRevisionHistoryDocNumber(
+      doc.spoData.revisionHistory ?? [],
+      canonical,
+      doc.spoData.docNumber
+    ),
+  };
+}
+
+/**
+ * Returns Kebijakan structured data strictly synchronized with the document's canonical Nomor Dokumen
+ * so header, footer, Tabel Riwayat Perubahan, Word (.docx), and PDF (.pdf) always match.
+ */
+export function getSyncedKebijakanData(doc: HospitalDocument): KebijakanDocumentData | undefined {
+  if (!doc.kebijakanData) return undefined;
+  const canonical = resolveCanonicalDocNumber(doc);
+  return {
+    ...doc.kebijakanData,
+    docNumber: canonical,
+    revisionHistory: syncRevisionHistoryDocNumber(
+      doc.kebijakanData.revisionHistory ?? [],
+      canonical,
+      doc.kebijakanData.docNumber
+    ),
+  };
 }
 
 /**

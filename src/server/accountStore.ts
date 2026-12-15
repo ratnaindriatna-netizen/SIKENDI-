@@ -590,24 +590,38 @@ export class ServerAccountStore {
     const backend = this.getActiveBackendKind();
 
     if (backend === 'kv') {
-      const existing = await this.loadFromKv();
-      if (existing && existing.length > 0) {
-        this.cachedAccounts = existing;
+      try {
+        const existing = await this.loadFromKv();
+        if (existing && existing.length > 0) {
+          this.cachedAccounts = existing;
+          this.cacheTimestamp = now;
+          this.lastStorageStatus = {
+            mode: 'kv',
+            cloudSynced: true,
+            label: 'Sinkronisasi Cloud Aktif (Redis / Vercel KV)',
+            detail: 'Semua akun tersimpan terpusat di cloud dan langsung aktif di seluruh PC & Vercel.',
+          };
+          return existing.map((acc) => ({ ...acc }));
+        }
+        // Only bootstrap seed data ONCE when KV genuinely has zero accounts
+        const bootstrap = this.readLocalAccounts() ?? buildSeededStoreRecords();
+        await this.saveToKv(bootstrap);
+        this.cachedAccounts = bootstrap;
         this.cacheTimestamp = now;
-        this.lastStorageStatus = {
-          mode: 'kv',
-          cloudSynced: true,
-          label: 'Sinkronisasi Cloud Aktif (Redis / Vercel KV)',
-          detail: 'Semua akun tersimpan terpusat di cloud dan langsung aktif di seluruh PC & Vercel.',
-        };
-        return existing.map((acc) => ({ ...acc }));
+        return bootstrap.map((acc) => ({ ...acc }));
+      } catch (err) {
+        // Never overwrite existing cached or local accounts with seed data on transient KV outage
+        if (this.cachedAccounts && this.cachedAccounts.length > 0) {
+          return this.cachedAccounts.map((acc) => ({ ...acc }));
+        }
+        const localBackup = this.readLocalAccounts();
+        if (localBackup && localBackup.length > 0) {
+          this.cachedAccounts = localBackup;
+          this.cacheTimestamp = now;
+          return localBackup.map((acc) => ({ ...acc }));
+        }
+        throw err;
       }
-      // First-time bootstrap: prefer local file if migrating from Express, else seeded accounts
-      const bootstrap = this.readLocalAccounts() ?? buildSeededStoreRecords();
-      await this.saveToKv(bootstrap);
-      this.cachedAccounts = bootstrap;
-      this.cacheTimestamp = now;
-      return bootstrap.map((acc) => ({ ...acc }));
     }
 
     if (backend === 'gas') {
@@ -633,12 +647,22 @@ export class ServerAccountStore {
             }
             return loaded.accounts.map((acc) => ({ ...acc }));
           }
-          // First-time bootstrap into GAS Auth Vault
-          const bootstrap = this.readLocalAccounts() ?? buildSeededStoreRecords();
+          // First-time bootstrap ONLY when GAS vault genuinely has zero accounts
+          const bootstrap =
+            (this.cachedAccounts && this.cachedAccounts.length > 0 ? this.cachedAccounts : null) ??
+            this.readLocalAccounts() ??
+            buildSeededStoreRecords();
           const saved = await this.callGasAuthAction('auth_save', bootstrap);
           if (saved.ok) {
             this.cachedAccounts = bootstrap;
             this.cacheTimestamp = now;
+            if (!this.isReadOnlyRuntime && this.filePath) {
+              try {
+                this.writeLocalAccounts(bootstrap);
+              } catch {
+                // Non-fatal
+              }
+            }
             return bootstrap.map((acc) => ({ ...acc }));
           }
         } else if (loaded.unsupportedAction) {
@@ -666,9 +690,14 @@ export class ServerAccountStore {
           detail: msg,
         };
       }
+
+      // On transient GAS failure, preserve already-loaded accounts in memory rather than resetting to seed
+      if (this.cachedAccounts && this.cachedAccounts.length > 0) {
+        return this.cachedAccounts.map((acc) => ({ ...acc }));
+      }
     }
 
-    // Local writable fallback (Express / dev)
+    // Local writable fallback (Express / dev) — never overwrite non-empty local accounts with seed
     if (!this.isReadOnlyRuntime && this.filePath) {
       const localExisting = this.readLocalAccounts();
       if (localExisting && localExisting.length > 0) {
@@ -684,6 +713,7 @@ export class ServerAccountStore {
         }
         return localExisting.map((acc) => ({ ...acc }));
       }
+      // Seed ONLY when no accounts file exists yet (zero accounts)
       const seeded = buildSeededStoreRecords();
       this.writeLocalAccounts(seeded);
       this.cachedAccounts = seeded;
@@ -691,7 +721,10 @@ export class ServerAccountStore {
       return seeded.map((acc) => ({ ...acc }));
     }
 
-    // Read-only Vercel without active cloud storage: return seeded accounts for read/Admin login only
+    // Read-only Vercel without active cloud storage: preserve cached accounts if present, else seed once
+    if (this.cachedAccounts && this.cachedAccounts.length > 0) {
+      return this.cachedAccounts.map((acc) => ({ ...acc }));
+    }
     const seeded = buildSeededStoreRecords();
     this.cachedAccounts = seeded;
     this.cacheTimestamp = now;
