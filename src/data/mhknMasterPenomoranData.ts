@@ -335,12 +335,16 @@ export function mapPenomoranRecordToDocument(
 ): HospitalDocument {
   const category = inferMhknCategory(record);
   const unit = inferMhknUnit(record.departmentRaw, record.title);
-  const docNumber = resolveMhknDocNumber(record, index, category);
+  const isAnnualCategory = category === 'Program Kerja' || category === 'Laporan Evaluasi';
+  const docNumber = isAnnualCategory ? '' : resolveMhknDocNumber(record, index, category);
   const version = resolveVersion(record);
   const parsedDate = parseIndonesianDateFromRaw(record.issueDateRaw);
-  const effectiveDate = parsedDate || '2026-01-15';
-  const validityYears = category === 'Program Kerja' ? 1 : 3;
-  const expiryDate = addYearsIso(effectiveDate, validityYears);
+  // 1B: Never fabricate effectiveDate or expiryDate when missing from Master Data
+  const effectiveDate = parsedDate || '';
+  const expiryDate =
+    !effectiveDate || isAnnualCategory ? '' : addYearsIso(effectiveDate, 3);
+  const documentYear = effectiveDate ? Number(effectiveDate.slice(0, 4)) : undefined;
+  const fallbackCreatedDate = effectiveDate || '2026-01-15';
 
   const isReleased = record.statusFlag === 'TRUE' || record.statusFlag === 'BERLAKU';
   const hasOfficialNumber =
@@ -388,7 +392,7 @@ export function mapPenomoranRecordToDocument(
   return {
     id: `${idPrefix}-${String(index + 1).padStart(3, '0')}`,
     docNumber,
-    sequenceNumber: seqNum,
+    sequenceNumber: isAnnualCategory ? 0 : seqNum,
     title: record.title,
     category,
     unit,
@@ -401,6 +405,7 @@ export function mapPenomoranRecordToDocument(
     fileType: 'PDF',
     wordFileName: `${safeSlug}.docx`,
     pdfFileName: `${safeSlug}.pdf`,
+    hasUploadedPdf: false,
     fileRevisions: [
       {
         id: `rev-${idPrefix}-${index + 1}`,
@@ -411,15 +416,18 @@ export function mapPenomoranRecordToDocument(
         wordFileName: `${safeSlug}.docx`,
         pdfFileName: `${safeSlug}.pdf`,
         uploadedBy: 'Departemen Quality & Risk (MHKN)',
-        uploadedAt: `${effectiveDate} 09:00`,
+        uploadedAt: `${fallbackCreatedDate} 09:00`,
         note: record.notes || 'Data terimpor dari Master Penomoran Dokumen MHKN',
       },
     ],
-    createdAt: effectiveDate,
-    documentDate: effectiveDate,
+    createdAt: fallbackCreatedDate,
+    documentDate: effectiveDate || undefined,
+    documentYear,
     effectiveDate,
     expiryDate,
     lastReviewedAt: effectiveDate,
+    reviewHistory: [],
+    effectiveDateHistory: [],
     createdBy: 'dr. Hendra Wijaya, MARS',
     createdByUserId: 'usr-admin-qr',
     submittedByRole: 'admin_qr',

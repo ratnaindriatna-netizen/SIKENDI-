@@ -63,14 +63,16 @@ import {
   getDocumentCategoryLabel,
   getDocumentWorkflowPolicy,
   getInitialSubmissionStage,
-  getNextDocumentNumber,
   getRegulationFolderLabel,
   getReleaseMilestones,
   getSyncedKebijakanData,
   getSyncedSpoData,
+  isDuplicateDocumentNumber,
   isOfficialRevisionDocNumber,
   MANUAL_SIGNATURE_STATUS_LABELS,
+  recommendNextDocNumberFromMaster,
   resolveCanonicalDocNumber,
+  validateDocNumberPattern,
   VIEW_ONLY_OTHER_UNIT_LABEL,
 } from '../../utils/documentLogic';
 import { processOfficialCcForDocument } from '../../utils/ccStampService';
@@ -87,6 +89,8 @@ import {
   generateKebijakanPdfDataUri,
 } from '../../utils/kebijakanGenerator';
 import { UmandFormPanel } from '../UmandFormPanel';
+import { SkNumberingRequestsBar } from '../SkNumberingRequestsBar';
+import { SocializationPanel } from '../SocializationPanel';
 import { PdfPreviewModal } from './PdfPreviewModal';
 import { SpoBuilderForm, type SpoBuilderEditPayload } from './SpoBuilderForm';
 import { KebijakanBuilderForm, type KebijakanBuilderEditPayload } from './KebijakanBuilderForm';
@@ -169,13 +173,13 @@ export const ApprovalQueueTab: React.FC = () => {
     currentUser,
     documents,
     visibleDocuments,
+    numberingRequests,
     allUnits,
     masterUnits,
     focusedDocId,
     clearFocusedDoc,
     umands,
     officialCcAsset,
-    officialUcAsset,
     submitDraftToApprover,
     kanitReviseDocument,
     saveReviewerRevisionDraft,
@@ -190,7 +194,6 @@ export const ApprovalQueueTab: React.FC = () => {
     uploadOfficialCcAsset,
     removeOfficialCcAsset,
     applyControlCopyStamp,
-    downloadUncontrolledCopyPdf,
     resolveDocBinary,
     updateUmandRecord,
     cancelDocumentUmand,
@@ -229,7 +232,7 @@ export const ApprovalQueueTab: React.FC = () => {
 
   const [notesByDoc, setNotesByDoc] = useState<Record<string, string>>({});
   const [selectedCcByDoc, setSelectedCcByDoc] = useState<Record<string, HospitalUnit[]>>({});
-  // Revisi 7 & 8: Single CC / UNCC radio selector — defaults to null (unselected) until Admin chooses
+  // Controlled Copy (CC) selector — defaults to null until Admin chooses CC
   const [selectedCopyTypeByDoc, setSelectedCopyTypeByDoc] = useState<
     Record<string, CopyStampType | null>
   >({});
@@ -238,7 +241,6 @@ export const ApprovalQueueTab: React.FC = () => {
   >({});
   const [stagingCopyDocId, setStagingCopyDocId] = useState<string | null>(null);
   const [ccProcessingDocId, setCcProcessingDocId] = useState<string | null>(null);
-  const [ucDownloadingDocId, setUcDownloadingDocId] = useState<string | null>(null);
   const [cancelUmandDocId, setCancelUmandDocId] = useState<string | null>(null);
   const [cancelReasonByDoc, setCancelReasonByDoc] = useState<Record<string, string>>({});
   const [previewDocId, setPreviewDocId] = useState<string | null>(null);
@@ -936,24 +938,6 @@ export const ApprovalQueueTab: React.FC = () => {
     }
   };
 
-  const handleDownloadUc = async (docId: string) => {
-    const targetDoc = documents.find((d) => d.id === docId);
-    if (targetDoc && !canDownloadDocument(currentUser, targetDoc)) {
-      addToast({
-        type: 'warning',
-        title: VIEW_ONLY_OTHER_UNIT_LABEL,
-        description: 'Anda hanya dapat melihat pratinjau untuk dokumen di luar cakupan Anda.',
-      });
-      return;
-    }
-    setUcDownloadingDocId(docId);
-    try {
-      await downloadUncontrolledCopyPdf(docId);
-    } finally {
-      setUcDownloadingDocId(null);
-    }
-  };
-
   const handleCcAssetUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
@@ -1611,21 +1595,6 @@ export const ApprovalQueueTab: React.FC = () => {
             </button>
           </>
         )}
-        {!hideDownloads && allowDownload && isAdminQr && docPolicy.requiresControlCopy && (
-          <button
-            type="button"
-            disabled={ucDownloadingDocId === doc.id}
-            onClick={() => void handleDownloadUc(doc.id)}
-            className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:border-[#0065A4] hover:text-[#0065A4] disabled:opacity-50 transition-colors"
-          >
-            {ucDownloadingDocId === doc.id ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            ) : (
-              <Stamp className="w-3.5 h-3.5 text-[#0065A4]" />
-            )}
-            <span>Uncontrolled Copy</span>
-          </button>
-        )}
         {!hideDownloads && !allowDownload && (
           <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-800">
             <Lock className="w-3 h-3 shrink-0" />
@@ -1750,6 +1719,13 @@ export const ApprovalQueueTab: React.FC = () => {
 
   return (
     <div className="space-y-6">
+      {/* Bar Khusus PERMINTAAN NOMOR SK (Pedoman, Panduan, SK Tim) */}
+      {(isAdminQr || numberingRequests.length > 0) && (
+        <SkNumberingRequestsBar
+          onContinueInput={() => setDocSubTab('input')}
+        />
+      )}
+
       {/* Top-level 7 Regulation Folders Selector (Proses Persetujuan Strictly Per Regulation) */}
       <div className="glass-panel p-4 sm:p-5 space-y-3.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -3259,9 +3235,31 @@ export const ApprovalQueueTab: React.FC = () => {
                                   doc.spoData?.revisionNumber ??
                                   doc.kebijakanData?.revisionNumber ??
                                   '00';
+                                const isPreNumberedSkCategory =
+                                  doc.category === 'Pedoman' ||
+                                  doc.category === 'Panduan' ||
+                                  doc.category === 'SK';
+                                const masterRecommendation = recommendNextDocNumberFromMaster(
+                                  doc.category,
+                                  doc.unit,
+                                  documents,
+                                  numberingRequests,
+                                  masterUnits
+                                );
+                                const isInlineDup =
+                                  Boolean(inlineNumVal.trim()) &&
+                                  isDuplicateDocumentNumber(
+                                    inlineNumVal,
+                                    documents,
+                                    doc.id,
+                                    numberingRequests
+                                  );
+                                const inlinePattern = inlineNumVal.trim()
+                                  ? validateDocNumberPattern(inlineNumVal, doc.category)
+                                  : { valid: true };
                                 return (
                                   <div
-                                    className={`rounded-2xl border p-3.5 text-xs space-y-2 ${
+                                    className={`rounded-2xl border p-3.5 text-xs space-y-2.5 ${
                                       hasOfficialNum
                                         ? 'border-indigo-200 bg-indigo-50/50'
                                         : 'border-amber-300 bg-amber-50/80'
@@ -3271,7 +3269,9 @@ export const ApprovalQueueTab: React.FC = () => {
                                       <p className="font-bold text-slate-900 flex items-center gap-1.5">
                                         <ShieldCheck className="w-4 h-4 text-indigo-700" />
                                         <span>
-                                          Penomoran Dokumen Resmi (Departemen QR)
+                                          {isPreNumberedSkCategory && hasOfficialNum
+                                            ? 'Verifikasi Nomor SK Resmi (Diterbitkan Pra-Upload)'
+                                            : 'Penomoran Dokumen Resmi (Master Data · Departemen QR)'}
                                         </span>
                                       </p>
                                       {hasOfficialNum ? (
@@ -3285,72 +3285,109 @@ export const ApprovalQueueTab: React.FC = () => {
                                       )}
                                     </div>
                                     {isAdminQr ? (
-                                      <div className="flex flex-wrap items-center gap-2">
-                                        <input
-                                          type="text"
-                                          value={inlineNumVal}
-                                          onChange={(e) =>
-                                            setQrInlineDocNumByDoc((prev) => ({
-                                              ...prev,
-                                              [doc.id]: e.target.value,
-                                            }))
-                                          }
-                                          placeholder="Contoh: 001/SPO/LGL/MHKN/2026"
-                                          aria-label="Nomor Dokumen Resmi"
-                                          className="flex-1 min-w-[200px] rounded-xl border border-slate-300 bg-white px-3 py-1.5 font-mono text-xs text-slate-900 focus:border-[#0065A4] focus:outline-none"
-                                        />
-                                        <input
-                                          type="text"
-                                          value={inlineRevVal}
-                                          onChange={(e) =>
-                                            setQrInlineRevNumByDoc((prev) => ({
-                                              ...prev,
-                                              [doc.id]: e.target.value,
-                                            }))
-                                          }
-                                          placeholder="Rev (00)"
-                                          aria-label="Nomor Revisi"
-                                          className="w-20 rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs text-center text-slate-900 focus:border-[#0065A4] focus:outline-none"
-                                        />
-                                        <button
-                                          type="button"
-                                          onClick={() => {
-                                            const suggested = getNextDocumentNumber(
-                                              documents,
-                                              doc.category,
-                                              doc.unit,
-                                              new Date().getFullYear(),
-                                              undefined,
-                                              masterUnits
-                                            );
-                                            setQrInlineDocNumByDoc((prev) => ({
-                                              ...prev,
-                                              [doc.id]: suggested.docNumber,
-                                            }));
-                                          }}
-                                          className="inline-flex items-center gap-1 rounded-full border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-700 hover:border-[#0065A4] hover:text-[#0065A4]"
-                                        >
-                                          <span>Nomor Otomatis</span>
-                                        </button>
-                                        <button
-                                          type="button"
-                                          disabled={savingQrInlineNumId === doc.id || !inlineNumVal.trim()}
-                                          onClick={() => void handleSaveQrInlineNumber(doc)}
-                                          className="inline-flex items-center gap-1.5 rounded-full bg-indigo-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-800 disabled:opacity-50"
-                                        >
-                                          {savingQrInlineNumId === doc.id ? (
-                                            <>
-                                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                              <span>Memperbarui pratinjau...</span>
-                                            </>
-                                          ) : (
-                                            <>
-                                              <Save className="w-3.5 h-3.5" />
-                                              <span>Simpan Nomor Resmi</span>
-                                            </>
+                                      isPreNumberedSkCategory && hasOfficialNum ? (
+                                        <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-[11px] text-emerald-900 flex flex-wrap items-center justify-between gap-2">
+                                          <span>
+                                            Nomor SK <strong className="font-mono">{canonicalNum}</strong> telah diterbitkan pada tahap Permintaan Nomor SK. QR cukup memverifikasi isi dokumen tanpa mengisi ulang nomor SK.
+                                          </span>
+                                          <span className="rounded-full bg-white border border-emerald-300 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
+                                            Terverifikasi Pra-Upload
+                                          </span>
+                                        </div>
+                                      ) : (
+                                        <div className="space-y-2">
+                                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#0065A4]/20 bg-white/90 px-3 py-1.5 text-[11px]">
+                                            <span className="text-slate-700">
+                                              Rekomendasi Master Data:{' '}
+                                              <strong className="font-mono text-[#004E82]">
+                                                {masterRecommendation.recommended}
+                                              </strong>
+                                            </span>
+                                            <span className="text-slate-500">
+                                              Nomor terakhir:{' '}
+                                              <strong className="font-mono">
+                                                {masterRecommendation.lastUsed || 'Belum ada'}
+                                              </strong>
+                                            </span>
+                                          </div>
+                                          <div className="flex flex-wrap items-center gap-2">
+                                            <input
+                                              type="text"
+                                              value={inlineNumVal}
+                                              onChange={(e) =>
+                                                setQrInlineDocNumByDoc((prev) => ({
+                                                  ...prev,
+                                                  [doc.id]: e.target.value,
+                                                }))
+                                              }
+                                              placeholder="Contoh: 001/SPO/LGL/MHKN/2026"
+                                              aria-label="Nomor Dokumen Resmi"
+                                              className="flex-1 min-w-[200px] rounded-xl border border-slate-300 bg-white px-3 py-1.5 font-mono text-xs text-slate-900 focus:border-[#0065A4] focus:outline-none"
+                                            />
+                                            <input
+                                              type="text"
+                                              value={inlineRevVal}
+                                              onChange={(e) =>
+                                                setQrInlineRevNumByDoc((prev) => ({
+                                                  ...prev,
+                                                  [doc.id]: e.target.value,
+                                                }))
+                                              }
+                                              placeholder="Rev (00)"
+                                              aria-label="Nomor Revisi"
+                                              className="w-20 rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs text-center text-slate-900 focus:border-[#0065A4] focus:outline-none"
+                                            />
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                setQrInlineDocNumByDoc((prev) => ({
+                                                  ...prev,
+                                                  [doc.id]: masterRecommendation.recommended,
+                                                }));
+                                              }}
+                                              className="inline-flex items-center gap-1 rounded-full border border-[#0065A4]/35 bg-white px-3 py-1.5 text-[11px] font-semibold text-[#004E82] hover:bg-[#0065A4]/10"
+                                            >
+                                              <span>Gunakan Rekomendasi</span>
+                                            </button>
+                                            <button
+                                              type="button"
+                                              disabled={
+                                                savingQrInlineNumId === doc.id ||
+                                                !inlineNumVal.trim() ||
+                                                isInlineDup
+                                              }
+                                              onClick={() => void handleSaveQrInlineNumber(doc)}
+                                              className="inline-flex items-center gap-1.5 rounded-full bg-indigo-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-800 disabled:opacity-50"
+                                            >
+                                              {savingQrInlineNumId === doc.id ? (
+                                                <>
+                                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                                  <span>Memperbarui pratinjau...</span>
+                                                </>
+                                              ) : (
+                                                <>
+                                                  <Save className="w-3.5 h-3.5" />
+                                                  <span>Simpan Nomor Resmi</span>
+                                                </>
+                                              )}
+                                            </button>
+                                          </div>
+                                          {isInlineDup && (
+                                            <p className="text-[11px] font-semibold text-rose-700 flex items-center gap-1">
+                                              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                                              <span>
+                                                Nomor dokumen duplikat dengan Master Data / dokumen lain. Simpan diblokir.
+                                              </span>
+                                            </p>
                                           )}
-                                        </button>
-                                      </div>
+                                          {!isInlineDup && !inlinePattern.valid && inlinePattern.warning && (
+                                            <p className="text-[11px] font-medium text-amber-800 flex items-center gap-1">
+                                              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                                              <span>{inlinePattern.warning}</span>
+                                            </p>
+                                          )}
+                                        </div>
+                                      )
                                     ) : (
                                       <p className="text-[11px] text-slate-600">
                                         Penomoran dokumen resmi hanya dapat diisi dan diubah oleh Admin Departemen QR.
@@ -4184,7 +4221,7 @@ export const ApprovalQueueTab: React.FC = () => {
                 <p className="text-xs text-slate-600 mt-0.5">
                   Daftar ringkas satu baris per dokumen. Klik{' '}
                   <strong>Lihat Detail / Tindak Lanjut</strong> untuk memverifikasi TTD manual,
-                  menerapkan CC/UNCC, mencatat UMAN, dan merilis dokumen.
+                  menerapkan Controlled Copy (CC), mencatat UMAN, dan merilis dokumen.
                 </p>
               </div>
               <span className="font-mono text-xs font-bold text-[#007E2E] tabular-nums">
@@ -4383,6 +4420,9 @@ export const ApprovalQueueTab: React.FC = () => {
         </div>
       )}
 
+      {/* Tahap Akhir: SOSIALISASI DOKUMEN (QR) / DOKUMEN MEMERLUKAN SOSIALISASI (Kanit) */}
+      <SocializationPanel onOpenDocument={(d) => openLivePreview(d)} />
+
       {/* SINGLE ACTIVE STAGE 5–6 DETAIL / ACTION MODAL (createPortal) */}
       {activeStage5Doc &&
         createPortal(
@@ -4403,13 +4443,9 @@ export const ApprovalQueueTab: React.FC = () => {
             const milestones = getReleaseMilestones(doc, linkedUmand);
             const releaseGate = canFinalizeDocumentRelease(doc, linkedUmand);
             const ccList = selectedCcByDoc[doc.id] ?? doc.ccUnits;
-            const selectedCopyType: CopyStampType | null = selectedCopyTypeByDoc[doc.id] ?? null;
-            const activeStampAsset =
-              selectedCopyType === 'uncc'
-                ? officialUcAsset
-                : selectedCopyType === 'cc'
-                ? officialCcAsset
-                : null;
+            const selectedCopyType: CopyStampType | null =
+              selectedCopyTypeByDoc[doc.id] === 'cc' ? 'cc' : null;
+            const activeStampAsset = selectedCopyType === 'cc' ? officialCcAsset : null;
             const stagedPreview = stagedCopyPreviewByDoc[doc.id];
             const isCancellingUmand = cancelUmandDocId === doc.id;
             const isAlreadyReleased = doc.stage === 'evaluation';
@@ -4438,22 +4474,22 @@ export const ApprovalQueueTab: React.FC = () => {
                 const processed = await processOfficialCcForDocument(
                   hydratedDoc,
                   activeStampAsset,
-                  selectedCopyType
+                  'cc'
                 );
                 const previewDocCopy: HospitalDocument = {
                   ...doc,
                   ccCompleted: true,
-                  copyStampType: selectedCopyType,
+                  copyStampType: 'cc',
                   postCcPdfBase64: processed.postCcPdfDataUrl,
                   postCcPdfFileName: processed.postCcPdfFileName,
                 };
                 setStagedCopyPreviewByDoc((prev) => ({
                   ...prev,
-                  [doc.id]: { copyType: selectedCopyType, previewDoc: previewDocCopy },
+                  [doc.id]: { copyType: 'cc', previewDoc: previewDocCopy },
                 }));
                 addToast({
                   type: 'info',
-                  title: `${selectedCopyType === 'uncc' ? 'UNCC' : 'CC'} Diterapkan pada Pratinjau`,
+                  title: 'CC Diterapkan pada Pratinjau',
                   description:
                     'Klik tombol Preview untuk melihat posisi stempel kanan bawah, atau klik Simpan Final untuk menyimpan.',
                 });
@@ -4661,17 +4697,17 @@ export const ApprovalQueueTab: React.FC = () => {
                       </div>
                     </div>
 
-                    {/* 2. PEMBERIAN COPY (CC / UNCC) — HANYA SPO & KEBIJAKAN (KHUSUS ADMIN QR) */}
+                    {/* 2. PEMBERIAN COPY (CC) — HANYA SPO & KEBIJAKAN (KHUSUS ADMIN QR) */}
                     {isAdminQr && policy.requiresControlCopy && (
                       <div className="rounded-2xl border border-[#0065A4]/20 bg-[#0065A4]/[0.03] p-4 space-y-4">
                         <div className="flex flex-wrap items-start justify-between gap-2">
                           <div>
                             <p className="text-xs font-bold text-[#004E82] flex items-center gap-1.5">
                               <Stamp className="w-4 h-4" />
-                              <span>2. Pemberian Copy (CC / UNCC) — Khusus Admin QR</span>
+                              <span>2. Pemberian Copy (CC) — Khusus Admin QR</span>
                             </p>
                             <p className="text-[11px] text-slate-600 mt-0.5">
-                              Pilih salah satu jenis stempel resmi untuk diterapkan pada bagian kanan
+                              Pilih stempel resmi Controlled Copy (CC) untuk diterapkan pada bagian kanan
                               bawah halaman (Word Editable &amp; PDF).
                             </p>
                           </div>
@@ -4682,15 +4718,11 @@ export const ApprovalQueueTab: React.FC = () => {
                                 : 'border-amber-300 bg-amber-50 text-amber-800'
                             }`}
                           >
-                            {doc.ccCompleted
-                              ? doc.copyStampType === 'uncc'
-                                ? 'UNCC Tersimpan'
-                                : 'CC Tersimpan'
-                              : 'Belum Diberikan Copy'}
+                            {doc.ccCompleted ? 'CC Tersimpan' : 'Belum Diberikan Copy'}
                           </span>
                         </div>
 
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <div>
                           <label
                             className={`flex items-center gap-3 rounded-xl border p-3 cursor-pointer transition-all ${
                               selectedCopyType === 'cc'
@@ -4720,38 +4752,6 @@ export const ApprovalQueueTab: React.FC = () => {
                               </p>
                             </div>
                           </label>
-
-                          <label
-                            className={`flex items-center gap-3 rounded-xl border p-3 cursor-pointer transition-all ${
-                              selectedCopyType === 'uncc'
-                                ? 'border-[#0065A4] bg-[#0065A4]/8 ring-2 ring-[#0065A4]/20'
-                                : 'border-slate-200 bg-white hover:border-[#0065A4]/40'
-                            }`}
-                          >
-                            <input
-                              type="radio"
-                              name={`copy-type-${doc.id}`}
-                              checked={selectedCopyType === 'uncc'}
-                              onChange={() => {
-                                setSelectedCopyTypeByDoc((prev) => ({ ...prev, [doc.id]: 'uncc' }));
-                                setStagedCopyPreviewByDoc((prev) => {
-                                  if (!prev[doc.id] || prev[doc.id].copyType === 'uncc') return prev;
-                                  const next = { ...prev };
-                                  delete next[doc.id];
-                                  return next;
-                                });
-                              }}
-                              className="h-4 w-4 accent-[#0065A4]"
-                            />
-                            <div>
-                              <p className="text-xs font-bold text-slate-900">
-                                UNCC – Uncontrolled Copy
-                              </p>
-                              <p className="text-[11px] text-slate-500">
-                                Salinan tidak terkendali untuk kebutuhan referensi / eksternal.
-                              </p>
-                            </div>
-                          </label>
                         </div>
 
                         {selectedCopyType && (
@@ -4762,19 +4762,13 @@ export const ApprovalQueueTab: React.FC = () => {
                                   <div className="h-14 w-36 rounded-lg border border-slate-200 bg-white flex items-center justify-center p-1.5 shrink-0 overflow-hidden">
                                     <img
                                       src={activeStampAsset.dataUrl}
-                                      alt={
-                                        selectedCopyType === 'uncc'
-                                          ? 'Stempel UNCONTROLLED COPY Resmi MHKN'
-                                          : 'Stempel CONTROLLED COPY Resmi MHKN'
-                                      }
+                                      alt="Stempel CONTROLLED COPY Resmi MHKN"
                                       className="max-h-full max-w-full object-contain"
                                     />
                                   </div>
                                   <div className="min-w-0">
                                     <p className="text-xs font-bold text-[#004E82]">
-                                      {selectedCopyType === 'uncc'
-                                        ? 'Stempel UNCONTROLLED COPY Resmi'
-                                        : 'Stempel CONTROLLED COPY Resmi'}
+                                      Stempel CONTROLLED COPY Resmi
                                     </p>
                                     <p className="text-[11px] text-slate-600">
                                       Posisi otomatis: kanan bawah halaman (tidak menutupi teks atau TTD).
@@ -4924,8 +4918,7 @@ export const ApprovalQueueTab: React.FC = () => {
                           <div className="pt-2 border-t border-[#0065A4]/15">
                             <div className="rounded-xl border border-emerald-200 bg-emerald-50/75 p-3 space-y-2">
                               <p className="text-[11px] font-bold text-emerald-900">
-                                Versi Final Berstempel {doc.copyStampType === 'uncc' ? 'UNCC' : 'CC'} (
-                                {formatWibDateTime(doc.ccAppliedAt)})
+                                Versi Final Berstempel CC ({formatWibDateTime(doc.ccAppliedAt)})
                               </p>
                               <div className="flex flex-wrap gap-1.5">
                                 <button
@@ -4942,9 +4935,7 @@ export const ApprovalQueueTab: React.FC = () => {
                                   className="inline-flex items-center gap-1 rounded-full border border-emerald-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-600 hover:text-white"
                                 >
                                   <Download className="w-3 h-3" />
-                                  <span>
-                                    Word {doc.copyStampType === 'uncc' ? 'UNCC' : 'CC'} (.docx)
-                                  </span>
+                                  <span>Word CC (.docx)</span>
                                 </button>
                                 <button
                                   type="button"
@@ -4960,9 +4951,7 @@ export const ApprovalQueueTab: React.FC = () => {
                                   className="inline-flex items-center gap-1 rounded-full bg-[#00A63E] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#008C34]"
                                 >
                                   <Download className="w-3 h-3" />
-                                  <span>
-                                    PDF Berstempel {doc.copyStampType === 'uncc' ? 'UNCC' : 'CC'}
-                                  </span>
+                                  <span>PDF Berstempel CC</span>
                                 </button>
                               </div>
                             </div>
@@ -5121,7 +5110,7 @@ export const ApprovalQueueTab: React.FC = () => {
                                   {[
                                     policy.signatureSummary,
                                     'Verifikasi QR',
-                                    ...(policy.requiresControlCopy ? ['Pemberian Copy (CC/UNCC)'] : []),
+                                    ...(policy.requiresControlCopy ? ['Pemberian Copy (CC)'] : []),
                                     ...(policy.requiresSocialization ? ['Sosialisasi Portal UMAN'] : []),
                                   ].join(', ')}
                                   ). Siap dirilis!

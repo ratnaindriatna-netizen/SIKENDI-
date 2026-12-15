@@ -296,6 +296,16 @@
         "socialized": {
           "type": "boolean"
         },
+        "documentYear": {
+          "type": "number"
+        },
+        "hasUploadedPdf": {
+          "type": "boolean"
+        },
+        "socializationStatus": {
+          "type": "string",
+          "enum": ["belum_disosialisasikan", "menunggu_sosialisasi", "sosialisasi_selesai"]
+        },
         "wordFileName": {
           "type": "string",
           "maxLength": 240
@@ -414,7 +424,7 @@
         },
         "targetAction": {
           "type": "string",
-          "enum": ["approval_queue", "document_detail", "numbering_requests"]
+          "enum": ["approval_queue", "document_detail", "numbering_requests", "review_dokumen", "socialization"]
         },
         "createdAtIso": {
           "type": "string",
@@ -568,6 +578,167 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "DocumentReview": {
+      "title": "DocumentReview",
+      "description": "Immutable annual document review record storing official review outcome and attached Formulir Review Dokumen metadata.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "docId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "docNumber": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "docTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "unit": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "reviewYear": {
+          "type": "number"
+        },
+        "reviewDate": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 32
+        },
+        "reviewerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "reviewerTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "reviewerRole": {
+          "type": "string",
+          "enum": ["admin_qr", "kanit", "kadep", "kadiv", "direktur"]
+        },
+        "matchesCurrentCondition": {
+          "type": "boolean"
+        },
+        "matchesLatestRegulation": {
+          "type": "boolean"
+        },
+        "outcome": {
+          "type": "string",
+          "enum": ["masih_berlaku", "perlu_revisi", "perlu_pembaruan_3_tahun"]
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 1500
+        },
+        "recommendation": {
+          "type": "string",
+          "maxLength": 1500
+        },
+        "formFileName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "revisionFileName": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "submittedAt": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 48
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "docId",
+        "docNumber",
+        "docTitle",
+        "unit",
+        "reviewYear",
+        "reviewDate",
+        "reviewerName",
+        "reviewerTitle",
+        "reviewerRole",
+        "matchesCurrentCondition",
+        "matchesLatestRegulation",
+        "outcome",
+        "notes",
+        "recommendation",
+        "formFileName",
+        "submittedAt",
+        "ownerUid",
+        "createdAt"
+      ]
+    },
+    "PortalSetting": {
+      "title": "PortalSetting",
+      "description": "Admin QR configurable portal settings such as near-expiry notification window.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "nearExpiryDays": {
+          "type": "number"
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "updatedAtIso": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 48
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "nearExpiryDays",
+        "updatedBy",
+        "updatedAtIso",
+        "ownerUid",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -598,6 +769,14 @@
     "/numbering_requests/{reqId}": {
       "schema": { "$ref": "#/entities/NumberingRequest" },
       "description": "Pre-numbering requests to Admin QR for Pedoman, Panduan, and SK documents."
+    },
+    "/document_reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/DocumentReview" },
+      "description": "Immutable annual document review logs with attached Formulir Review Dokumen metadata."
+    },
+    "/portal_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/PortalSetting" },
+      "description": "Admin QR configurable portal settings (e.g., near-expiry warning threshold in days)."
     }
   }
 }

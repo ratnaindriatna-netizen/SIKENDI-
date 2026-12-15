@@ -40,6 +40,7 @@ export const NotificationCenterDrawer: React.FC<NotificationCenterDrawerProps> =
     currentUser,
     visibleDocuments: documents,
     workflowNotifications,
+    notificationSettings,
     dismissedNotificationIds,
     readNotificationIds,
     dismissNotification,
@@ -79,8 +80,20 @@ export const NotificationCenterDrawer: React.FC<NotificationCenterDrawerProps> =
 
   const allNotifications = useMemo(() => {
     const refDate = new Date(`${wibDateKey}T05:00:00.000Z`);
-    return buildPortalNotifications(documents, refDate, workflowNotifications, currentUser);
-  }, [documents, workflowNotifications, wibDateKey, currentUser]);
+    return buildPortalNotifications(
+      documents,
+      refDate,
+      workflowNotifications,
+      currentUser,
+      notificationSettings.nearExpiryDays
+    );
+  }, [
+    documents,
+    workflowNotifications,
+    wibDateKey,
+    currentUser,
+    notificationSettings.nearExpiryDays,
+  ]);
 
   const activeNotifications = useMemo(() => {
     const dismissedSet = new Set(dismissedNotificationIds);
@@ -122,6 +135,14 @@ export const NotificationCenterDrawer: React.FC<NotificationCenterDrawerProps> =
   const handleOpenAlert = (notif: PortalNotification) => {
     markNotificationRead(notif.id);
     onClose();
+    if (notif.targetAction === 'review_dokumen') {
+      setActiveModule('review_dokumen');
+      return;
+    }
+    if (notif.targetAction === 'socialization') {
+      jumpToDocuments('approvals', undefined, notif.docId);
+      return;
+    }
     if (notif.targetAction === 'numbering_requests') {
       jumpToDocuments('input');
       return;
@@ -373,7 +394,11 @@ export const NotificationCenterDrawer: React.FC<NotificationCenterDrawerProps> =
                           onClick={() => handleOpenAlert(notif)}
                           className="text-xs font-semibold text-[#0065A4] hover:text-[#004E82] transition-colors whitespace-nowrap"
                         >
-                          {notif.targetAction === 'numbering_requests'
+                          {notif.targetAction === 'review_dokumen'
+                            ? 'Buka Review Dokumen →'
+                            : notif.targetAction === 'socialization'
+                            ? 'Buka Sosialisasi Dokumen →'
+                            : notif.targetAction === 'numbering_requests'
                             ? 'Buka Pengajuan Penomoran →'
                             : notif.targetAction === 'approval_queue'
                             ? 'Buka Antrean Approval →'

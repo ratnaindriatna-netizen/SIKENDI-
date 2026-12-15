@@ -4,6 +4,7 @@ import { LoginScreen } from './components/LoginScreen';
 import { LayoutShell } from './components/LayoutShell';
 import { DashboardView } from './components/DashboardView';
 import { DocumentManagementView } from './components/DocumentManagementView';
+import { ReviewDokumenView } from './components/ReviewDokumenView';
 import { ProjectView } from './components/ProjectView';
 import { AccountsView } from './components/AccountsView';
 import { TimesheetsView } from './components/TimesheetsView';
@@ -31,6 +32,7 @@ const PortalRouter: React.FC = () => {
     <LayoutShell>
       {activeModule === 'dashboard' && <DashboardView />}
       {activeModule === 'documents' && <DocumentManagementView />}
+      {activeModule === 'review_dokumen' && <ReviewDokumenView />}
       {activeModule === 'project' && <ProjectView />}
       {activeModule === 'accounts' &&
         (isDirektur ? (

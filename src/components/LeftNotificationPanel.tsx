@@ -237,9 +237,11 @@ export const LeftNotificationPanel: React.FC<LeftNotificationPanelProps> = ({
     visibleDocuments,
     workflowNotifications,
     numberingRequests,
+    notificationSettings,
     syncConfig,
     openDocumentById,
     jumpToDocuments,
+    setActiveModule,
     addToast,
   } = useAppStore();
 
@@ -342,9 +344,17 @@ export const LeftNotificationPanel: React.FC<LeftNotificationPanelProps> = ({
       currentUser,
       refDate,
       workflowNotifications,
-      numberingRequests
+      numberingRequests,
+      notificationSettings.nearExpiryDays
     );
-  }, [visibleDocuments, currentUser, wibDateKey, workflowNotifications, numberingRequests]);
+  }, [
+    visibleDocuments,
+    currentUser,
+    wibDateKey,
+    workflowNotifications,
+    numberingRequests,
+    notificationSettings.nearExpiryDays,
+  ]);
 
   const activeNotifications = useMemo(() => {
     const dismissedSet = new Set(dismissedIds);
@@ -692,7 +702,9 @@ export const LeftNotificationPanel: React.FC<LeftNotificationPanelProps> = ({
 
   const handleNavigate = (item: RoleLeftNotificationItem) => {
     markItemSeen(item.id);
-    if (item.targetSubTab === 'input') {
+    if (item.targetSubTab === 'review_dokumen' || item.eventBadgeLabel === 'Review Tahunan') {
+      setActiveModule('review_dokumen');
+    } else if (item.targetSubTab === 'input') {
       jumpToDocuments('input');
     } else if (item.targetSubTab === 'files') {
       openDocumentById(item.docId);

@@ -27,6 +27,7 @@ import {
   parseSpreadsheetFileToDocuments,
 } from '../utils/excelMasterWorkbook';
 import { formatWibDateTime } from '../utils/wibTime';
+import { MasterDataLegacyPdfManager } from './MasterDataLegacyPdfManager';
 
 interface AdminDatabaseSettingsModalProps {
   open: boolean;
@@ -289,7 +290,7 @@ export const AdminDatabaseSettingsModal: React.FC<AdminDatabaseSettingsModalProp
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="bg-white w-full max-w-[740px] max-h-[92vh] rounded-2xl border border-slate-200 border-t-4 border-t-[#00A63E] shadow-[0_24px_64px_rgba(15,23,42,0.28)] flex flex-col overflow-hidden">
+      <div className="bg-white w-full max-w-[920px] max-h-[92vh] rounded-2xl border border-slate-200 border-t-4 border-t-[#00A63E] shadow-[0_24px_64px_rgba(15,23,42,0.28)] flex flex-col overflow-hidden">
         {/* Header */}
         <div className="px-5 py-4 border-b border-slate-200/80 flex items-center justify-between gap-3 shrink-0 bg-white">
           <div className="flex items-center gap-3 min-w-0">
@@ -424,6 +425,9 @@ export const AdminDatabaseSettingsModal: React.FC<AdminDatabaseSettingsModalProp
               </div>
             </div>
           </section>
+
+          {/* SECTION 1B: Upload PDF Dokumen Lama Master Data & Pengaturan Notifikasi Expired */}
+          <MasterDataLegacyPdfManager compact />
 
           {/* SECTION 2: Validasi URL Web App Google Apps Script (/exec) & Sinkronisasi */}
           <section className="rounded-xl bg-white border border-slate-200/90 p-4 space-y-3 shadow-2xs">

@@ -45,6 +45,8 @@ import {
   UnitBreakdownChartCard,
   areUnitBreakdownRowsEqual,
 } from './dashboard/UnitBreakdownChartCard';
+import { SkNumberingRequestsBar } from './SkNumberingRequestsBar';
+import { SocializationPanel } from './SocializationPanel';
 
 const CATEGORY_ICON_STYLE: Record<
   DocumentCategory,
@@ -67,6 +69,7 @@ export const DashboardView: React.FC = () => {
     accreditation,
     umands,
     auditLogs,
+    notificationSettings,
     currentUser,
     jumpToDocuments,
     jumpToProject,
@@ -86,7 +89,7 @@ export const DashboardView: React.FC = () => {
     const refDate = new Date(`${wibDateKey}T05:00:00.000Z`);
     const analyzed = documents.map((doc) => ({
       doc,
-      health: analyzeDocumentHealth(doc, refDate),
+      health: analyzeDocumentHealth(doc, refDate, notificationSettings.nearExpiryDays),
     }));
 
     // Peringatan expired / mendekati expired / perlu review hanya untuk unit terkait
@@ -493,6 +496,13 @@ export const DashboardView: React.FC = () => {
                   ))}
                 </select>
               )}
+              <button
+                type="button"
+                onClick={() => setActiveModule('review_dokumen')}
+                className="text-xs font-semibold text-[#00A63E] hover:text-[#007E2E] whitespace-nowrap shrink-0"
+              >
+                Review Dokumen →
+              </button>
               {canOpenTimesheets && (
                 <button
                   type="button"
@@ -607,6 +617,18 @@ export const DashboardView: React.FC = () => {
             ? () => jumpToProject('akreditasi')
             : undefined
         }
+      />
+
+      {/* Permintaan Nomor SK (Pedoman, Panduan, SK Tim) */}
+      <SkNumberingRequestsBar
+        compact
+        onContinueInput={() => jumpToDocuments('input')}
+      />
+
+      {/* Tahap Akhir: Sosialisasi Dokumen (Admin QR) / Alert Dokumen Memerlukan Sosialisasi (Kanit) */}
+      <SocializationPanel
+        compact
+        onOpenDocument={(d) => openDocumentById(d.id)}
       />
     </div>
   );

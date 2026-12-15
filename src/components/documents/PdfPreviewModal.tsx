@@ -8,7 +8,6 @@ import {
   FileWarning,
   Loader2,
   Lock,
-  Stamp,
   X,
   ZoomIn,
   ZoomOut,
@@ -47,10 +46,8 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
     currentUser,
     recordDocumentAccess,
     resolveDocBinary,
-    downloadUncontrolledCopyPdf,
     addToast,
   } = useAppStore();
-  const isAdminQr = currentUser?.role === 'admin_qr';
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const pdfDocRef = useRef<pdfjsLib.PDFDocumentProxy | null>(null);
@@ -69,9 +66,7 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
     if (window.innerWidth < 1024) return 0.85;
     return 1.1;
   });
-  const [downloadingUc, setDownloadingUc] = useState(false);
 
-  const policy = doc ? getDocumentWorkflowPolicy(doc.category) : null;
   const latestRevisionCount = doc?.fileRevisions?.length ?? 0;
   const historyCount = doc?.history?.length ?? 0;
 
@@ -326,23 +321,6 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
     });
   };
 
-  const handleDownloadUc = async () => {
-    if (!allowDownload) {
-      addToast({
-        type: 'warning',
-        title: VIEW_ONLY_OTHER_UNIT_LABEL,
-        description: 'Anda hanya dapat melihat pratinjau untuk dokumen di luar cakupan Anda.',
-      });
-      return;
-    }
-    setDownloadingUc(true);
-    try {
-      await downloadUncontrolledCopyPdf(doc.id);
-    } finally {
-      setDownloadingUc(false);
-    }
-  };
-
   const hasPdf = !loading && !noPdfUploaded && !errorMsg;
 
   return createPortal(
@@ -452,33 +430,15 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
             <span className="h-4 w-px bg-slate-300 mx-1 hidden sm:inline" aria-hidden="true" />
 
             {allowDownload ? (
-              <>
-                {isAdminQr && policy?.requiresControlCopy && (
-                  <button
-                    type="button"
-                    disabled={downloadingUc || !hasPdf}
-                    onClick={() => void handleDownloadUc()}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:border-[#0065A4] hover:text-[#0065A4] disabled:opacity-50 transition-all whitespace-nowrap"
-                  >
-                    {downloadingUc ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <Stamp className="w-3.5 h-3.5 text-[#0065A4]" />
-                    )}
-                    <span>Uncontrolled Copy</span>
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  disabled={!hasPdf}
-                  onClick={handleDownloadPdf}
-                  className="btn-shimmer inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#0065A4] to-[#0284C7] px-3.5 sm:px-4 py-1.5 text-xs font-semibold text-white hover:from-[#004E82] hover:to-[#0065A4] disabled:opacity-45 shadow-md shadow-[#0065A4]/25 transition-all whitespace-nowrap"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>Unduh PDF</span>
-                </button>
-              </>
+              <button
+                type="button"
+                disabled={!hasPdf}
+                onClick={handleDownloadPdf}
+                className="btn-shimmer inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#0065A4] to-[#0284C7] px-3.5 sm:px-4 py-1.5 text-xs font-semibold text-white hover:from-[#004E82] hover:to-[#0065A4] disabled:opacity-45 shadow-md shadow-[#0065A4]/25 transition-all whitespace-nowrap"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Unduh PDF</span>
+              </button>
             ) : (
               <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-800 whitespace-nowrap">
                 <Lock className="w-3.5 h-3.5 shrink-0" />

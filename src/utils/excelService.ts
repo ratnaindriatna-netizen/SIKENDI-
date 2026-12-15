@@ -58,7 +58,7 @@ export interface DocumentExportRow {
   'Berkas Word (.docx)': string;
   'Berkas PDF (.pdf)': string;
   'Distribusi Control Copy': string;
-  'Jenis Salinan (CC / UNCC)': string;
+  'Jenis Salinan (CC)': string;
   'Status Sosialisasi (Portal UMAN)': string;
   'Unit CC': string;
   'Total Pengunjung': number;
@@ -119,8 +119,7 @@ export function buildDocumentsExcelWorkbook(
       'Berkas Word (.docx)': doc.finalWordFileName || doc.wordFileName || '-',
       'Berkas PDF (.pdf)': doc.signedPdfFileName || doc.pdfFileName || doc.fileName || '-',
       'Distribusi Control Copy': doc.distributed ? 'Terdistribusi' : 'Belum',
-      'Jenis Salinan (CC / UNCC)':
-        doc.copyStampType === 'uncc' ? 'UNCC' : doc.ccCompleted ? 'CC' : 'Belum',
+      'Jenis Salinan (CC)': doc.ccCompleted ? 'CC' : 'Belum',
       'Status Sosialisasi (Portal UMAN)': doc.socialized ? 'Sudah Sosialisasi' : 'Belum',
       'Unit CC': doc.ccUnits.length > 0 ? doc.ccUnits.join(', ') : '-',
       'Total Pengunjung': doc.visitorsCount,

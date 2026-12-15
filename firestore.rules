@@ -211,6 +211,58 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidDocumentReview(data, reviewId) {
+      return data.keys().hasAll([
+          'id', 'docId', 'docNumber', 'docTitle', 'unit', 'reviewYear', 'reviewDate',
+          'reviewerName', 'reviewerTitle', 'reviewerRole', 'matchesCurrentCondition',
+          'matchesLatestRegulation', 'outcome', 'notes', 'recommendation',
+          'formFileName', 'submittedAt', 'ownerUid', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'docId', 'docNumber', 'docTitle', 'unit', 'reviewYear', 'reviewDate',
+          'reviewerName', 'reviewerTitle', 'reviewerRole', 'matchesCurrentCondition',
+          'matchesLatestRegulation', 'outcome', 'notes', 'recommendation',
+          'formFileName', 'revisionFileName', 'submittedAt', 'ownerUid', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && data.id == reviewId
+        && data.docId is string && data.docId.size() >= 1 && data.docId.size() <= 120
+        && data.docNumber is string && data.docNumber.size() <= 120
+        && data.docTitle is string && data.docTitle.size() >= 1 && data.docTitle.size() <= 240
+        && data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 80
+        && data.reviewYear is number && data.reviewYear >= 2000 && data.reviewYear <= 2100
+        && data.reviewDate is string && data.reviewDate.size() >= 8 && data.reviewDate.size() <= 32
+        && data.reviewerName is string && data.reviewerName.size() >= 1 && data.reviewerName.size() <= 120
+        && data.reviewerTitle is string && data.reviewerTitle.size() >= 1 && data.reviewerTitle.size() <= 120
+        && isValidRole(data.reviewerRole)
+        && data.matchesCurrentCondition is bool
+        && data.matchesLatestRegulation is bool
+        && data.outcome is string && data.outcome in ['masih_berlaku', 'perlu_revisi', 'perlu_pembaruan_3_tahun']
+        && data.notes is string && data.notes.size() <= 1500
+        && data.recommendation is string && data.recommendation.size() <= 1500
+        && data.formFileName is string && data.formFileName.size() >= 1 && data.formFileName.size() <= 240
+        && (!('revisionFileName' in data) || (data.revisionFileName is string && data.revisionFileName.size() <= 240))
+        && data.submittedAt is string && data.submittedAt.size() >= 10 && data.submittedAt.size() <= 48
+        && isValidId(data.ownerUid)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPortalSetting(data, settingId) {
+      return data.keys().hasAll([
+          'id', 'nearExpiryDays', 'updatedBy', 'updatedAtIso', 'ownerUid', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'nearExpiryDays', 'updatedBy', 'updatedAtIso', 'ownerUid', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == settingId
+        && data.nearExpiryDays is number && data.nearExpiryDays >= 7 && data.nearExpiryDays <= 365
+        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 120
+        && data.updatedAtIso is string && data.updatedAtIso.size() >= 10 && data.updatedAtIso.size() <= 48
+        && isValidId(data.ownerUid)
+        && data.updatedAt is timestamp;
+    }
+
     function isValidPortalDocument(data, docId) {
       return data.keys().hasAll([
           'id', 'docNumber', 'sequenceNumber', 'title', 'category', 'unit', 'version',
@@ -222,8 +274,9 @@ service cloud.firestore {
           'id', 'docNumber', 'sequenceNumber', 'title', 'category', 'unit', 'version',
           'inputType', 'description', 'tags', 'stage', 'workflowSubStatus', 'visibility',
           'createdBy', 'ownerUid', 'effectiveDate', 'expiryDate', 'createdAtDate',
-          'lastReviewedAt', 'distributed', 'socialized', 'wordFileName', 'pdfFileName',
-          'numberingRequestId', 'createdAt', 'updatedAt'
+          'lastReviewedAt', 'distributed', 'socialized', 'documentYear', 'hasUploadedPdf',
+          'socializationStatus', 'wordFileName', 'pdfFileName', 'numberingRequestId',
+          'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && data.id == docId
@@ -251,6 +304,12 @@ service cloud.firestore {
         && data.lastReviewedAt is string && data.lastReviewedAt.size() <= 32
         && data.distributed is bool
         && data.socialized is bool
+        && (!('documentYear' in data) || (data.documentYear is number && data.documentYear >= 2000 && data.documentYear <= 2100))
+        && (!('hasUploadedPdf' in data) || data.hasUploadedPdf is bool)
+        && (
+          !('socializationStatus' in data)
+          || (data.socializationStatus is string && data.socializationStatus in ['belum_disosialisasikan', 'menunggu_sosialisasi', 'sosialisasi_selesai'])
+        )
         && (!('wordFileName' in data) || (data.wordFileName is string && data.wordFileName.size() <= 240))
         && (!('pdfFileName' in data) || (data.pdfFileName is string && data.pdfFileName.size() <= 240))
         && (!('numberingRequestId' in data) || (data.numberingRequestId is string && data.numberingRequestId.size() <= 120))
@@ -285,7 +344,7 @@ service cloud.firestore {
         && data.description is string && data.description.size() <= 1000
         && (!('noteSummary' in data) || (data.noteSummary is string && data.noteSummary.size() <= 400))
         && data.severity is string && data.severity in ['info', 'warning', 'critical']
-        && data.targetAction is string && data.targetAction in ['approval_queue', 'document_detail', 'numbering_requests']
+        && data.targetAction is string && data.targetAction in ['approval_queue', 'document_detail', 'numbering_requests', 'review_dokumen', 'socialization']
         && data.createdAtIso is string && data.createdAtIso.size() >= 10 && data.createdAtIso.size() <= 48
         && (!('recipientRoles' in data) || isValidStringList(data.recipientRoles, 10))
         && (!('recipientUserIds' in data) || isValidStringList(data.recipientUserIds, 20))
@@ -515,6 +574,7 @@ service cloud.firestore {
               'docNumber', 'sequenceNumber', 'title', 'category', 'unit', 'version',
               'inputType', 'description', 'tags', 'stage', 'workflowSubStatus', 'visibility',
               'effectiveDate', 'expiryDate', 'lastReviewedAt', 'distributed', 'socialized',
+              'documentYear', 'hasUploadedPdf', 'socializationStatus',
               'wordFileName', 'pdfFileName', 'numberingRequestId', 'updatedAt'
             ])
           )
@@ -526,9 +586,20 @@ service cloud.firestore {
             && isNonTerminalContributorStage(incoming().stage)
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'title', 'description', 'tags', 'version', 'stage', 'workflowSubStatus',
-              'effectiveDate', 'expiryDate', 'wordFileName', 'pdfFileName', 'updatedAt'
+              'effectiveDate', 'expiryDate', 'documentYear', 'hasUploadedPdf',
+              'socializationStatus', 'wordFileName', 'pdfFileName', 'updatedAt'
             ])
             && isNonReadOnlyStaff()
+          )
+          ||
+          // Tier 3: Unit-scoped staff completing annual review or socialization on non-archived document
+          (
+            existing().stage != 'archived'
+            && isNonReadOnlyStaff()
+            && isUnitInStaffScope(existing().unit)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'lastReviewedAt', 'socialized', 'socializationStatus', 'updatedAt'
+            ])
           )
         );
       allow delete: if isVerifiedUser() && isValidId(docId) && isAdmin();
@@ -637,6 +708,57 @@ service cloud.firestore {
           )
         );
       allow delete: if isVerifiedUser() && isValidId(reqId) && isAdmin();
+    }
+
+    // 8. /document_reviews/{reviewId} (Immutable annual document review logs, unit-scoped)
+    match /document_reviews/{reviewId} {
+      allow get: if isVerifiedUser()
+        && isValidId(reviewId)
+        && (
+          isAdmin()
+          || isDirektur()
+          || existing().ownerUid == request.auth.uid
+          || isUnitInStaffScope(existing().unit)
+        );
+      allow list: if isVerifiedUser()
+        && (
+          isAdmin()
+          || isDirektur()
+          || existing().ownerUid == request.auth.uid
+          || isUnitInStaffScope(existing().unit)
+        );
+      allow create: if isVerifiedUser()
+        && isValidId(reviewId)
+        && isValidDocumentReview(incoming(), reviewId)
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && (isAdmin() || (isNonReadOnlyStaff() && isUnitInStaffScope(incoming().unit)));
+      allow update: if false;
+      allow delete: if isVerifiedUser() && isValidId(reviewId) && isAdmin();
+    }
+
+    // 9. /portal_settings/{settingId} (Admin QR configurable portal settings; single-doc get only)
+    match /portal_settings/{settingId} {
+      allow get: if isVerifiedUser()
+        && isValidId(settingId)
+        && (isAdmin() || isActiveStaff());
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && isValidId(settingId)
+        && isValidPortalSetting(incoming(), settingId)
+        && incoming().ownerUid == request.auth.uid
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isVerifiedUser()
+        && isValidId(settingId)
+        && isValidPortalSetting(incoming(), settingId)
+        && incoming().id == existing().id
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'nearExpiryDays', 'updatedBy', 'updatedAtIso', 'ownerUid', 'updatedAt'
+        ])
+        && isAdmin();
+      allow delete: if false;
     }
   }
 }

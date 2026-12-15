@@ -281,7 +281,6 @@ function sanitizeString(value: unknown, maxLen: number): string {
 }
 
 function sanitizeManagedUnits(raw: unknown, role: UserRole, fallbackUnit: HospitalUnit): HospitalUnit[] | undefined {
-  if (role !== 'kadep' && role !== 'kadiv') return undefined;
   const list = Array.isArray(raw)
     ? Array.from(
         new Set(
@@ -291,7 +290,13 @@ function sanitizeManagedUnits(raw: unknown, role: UserRole, fallbackUnit: Hospit
         )
       )
     : [];
-  return list.length > 0 ? list : [fallbackUnit];
+  if (role === 'kadep' || role === 'kadiv') {
+    return list.length > 0 ? list : [fallbackUnit];
+  }
+  if (role === 'admin_qr' || role === 'direktur') {
+    return undefined;
+  }
+  return list.length > 0 ? list : undefined;
 }
 
 function buildSeededStoreRecords(): StoredAccountRecord[] {

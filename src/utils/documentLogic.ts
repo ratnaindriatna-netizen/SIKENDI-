@@ -32,10 +32,13 @@ import type {
 } from '../types/qr.ts';
 import { HOSPITAL_UNITS } from '../types/qr.ts';
 import {
+  areUnitsEquivalent,
   DEFAULT_MASTER_UNITS,
   getAllAvailableUnits,
+  resolveCanonicalUnitName,
   resolveUnitCode,
 } from '../data/masterData.ts';
+import { MHKN_PENOMORAN_RECORDS } from '../data/mhknMasterPenomoranData.ts';
 import {
   compareTimestampsDesc,
   diffInWibCalendarDays,
@@ -160,7 +163,7 @@ export function getDocumentWorkflowPolicy(category: DocumentCategory): DocumentW
         requiresSocialization: true,
         signatureSummary: '3 Tanda Tangan Manual (KANIT, KADEPT/KADIV, DIREKTUR)',
         workflowSummary:
-          'Input/Form SPO → Review KADEPT/KADIV → Review QR → Cetak & 3 TTD Manual → CC/UNCC → Sosialisasi UMAN → Rilis QR',
+          'Input/Form SPO → Review KADEPT/KADIV → Review QR → Cetak & 3 TTD Manual → CC → Sosialisasi UMAN → Rilis QR',
       };
     case 'Kebijakan':
       return {
@@ -175,7 +178,7 @@ export function getDocumentWorkflowPolicy(category: DocumentCategory): DocumentW
         requiresSocialization: false,
         signatureSummary: '3 Tanda Tangan Manual (Prepared By: KANIT, Reviewed By: KADEPT/KADIV, Approved By: DIREKTUR)',
         workflowSummary:
-          'Upload Word → Review KADEPT/KADIV → Review QR → Cetak & 3 TTD Manual → Upload Scan PDF → CC/UNCC → Rilis QR',
+          'Upload Word → Review KADEPT/KADIV → Review QR → Cetak & 3 TTD Manual → Upload Scan PDF → CC → Rilis QR',
       };
     case 'Pedoman':
       return {
@@ -328,6 +331,81 @@ export function diffInDays(targetIso: string, referenceDate: Date = new Date()):
   return diffInWibCalendarDays(targetIso, referenceDate);
 }
 
+/**
+ * Program Kerja dan Laporan Evaluasi (Laporan Kerja) menggunakan siklus tahunan,
+ * tidak memakai masa berlaku 3 tahun regulasi maupun pengajuan Nomor SK.
+ */
+export function isAnnualCycleCategory(category?: DocumentCategory | null): boolean {
+  return category === 'Program Kerja' || category === 'Laporan Evaluasi';
+}
+
+/**
+ * Menghitung Tanggal Expired resmi = Tanggal Efektif + 3 Tahun (YYYY-MM-DD).
+ * Tidak pernah mengarang tanggal bila Tanggal Efektif kosong / tidak valid.
+ */
+export function calculateThreeYearExpiryDate(effectiveDate?: string | null): string {
+  const key = effectiveDate ? toWibDateKeyFromValue(effectiveDate) : '';
+  if (!key || !/^\d{4}-\d{2}-\d{2}$/.test(key)) return '';
+  const [y, m, d] = key.split('-').map(Number);
+  if (!y || !m || !d) return '';
+  const next = new Date(Date.UTC(y + 3, m - 1, d));
+  return next.toISOString().slice(0, 10);
+}
+
+/**
+ * Menghitung Jadwal Review Tahunan Berikutnya (+1 Tahun dari tanggal review terakhir atau tanggal efektif).
+ */
+export function calculateNextAnnualReviewDate(
+  effectiveDate?: string | null,
+  lastReviewedAt?: string | null
+): string {
+  const revKey = lastReviewedAt ? toWibDateKeyFromValue(lastReviewedAt) : '';
+  const effKey = effectiveDate ? toWibDateKeyFromValue(effectiveDate) : '';
+  const validRev = revKey && /^\d{4}-\d{2}-\d{2}$/.test(revKey) ? revKey : '';
+  const validEff = effKey && /^\d{4}-\d{2}-\d{2}$/.test(effKey) ? effKey : '';
+  const anchor = validRev && validEff ? (validRev >= validEff ? validRev : validEff) : validRev || validEff;
+  if (!anchor) return '';
+  const [y, m, d] = anchor.split('-').map(Number);
+  if (!y || !m || !d) return '';
+  const next = new Date(Date.UTC(y + 1, m - 1, d));
+  return next.toISOString().slice(0, 10);
+}
+
+/**
+ * Menentukan Tahun Dokumen untuk Program Kerja / Laporan Evaluasi (atau dokumen regulasi).
+ */
+export function resolveDocumentYear(
+  doc: Pick<HospitalDocument, 'documentYear' | 'effectiveDate' | 'documentDate' | 'title'>
+): number | null {
+  if (typeof doc.documentYear === 'number' && doc.documentYear >= 2000 && doc.documentYear <= 2100) {
+    return doc.documentYear;
+  }
+  const effKey = doc.effectiveDate ? toWibDateKeyFromValue(doc.effectiveDate) : '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(effKey)) return Number(effKey.slice(0, 4));
+  const docKey = doc.documentDate ? toWibDateKeyFromValue(doc.documentDate) : '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(docKey)) return Number(docKey.slice(0, 4));
+  const titleYear = (doc.title || '').match(/\b(20\d{2})\b/);
+  if (titleYear) return Number(titleYear[1]);
+  return null;
+}
+
+/**
+ * Resolves the canonical expiry date of a document:
+ * - Annual documents (Program Kerja / Laporan Evaluasi) do NOT have a 3-year regulatory expiry.
+ * - Regulatory documents use explicit expiryDate when valid, else derive strictly from effectiveDate + 3 years.
+ * - Never fabricates a date when both are missing.
+ */
+export function resolveDocumentExpiryDate(
+  doc: Pick<HospitalDocument, 'category' | 'effectiveDate' | 'expiryDate'>
+): string {
+  if (isAnnualCycleCategory(doc.category)) return '';
+  const explicitKey = doc.expiryDate?.trim() ? toWibDateKeyFromValue(doc.expiryDate) : '';
+  if (explicitKey && /^\d{4}-\d{2}-\d{2}$/.test(explicitKey)) {
+    return explicitKey;
+  }
+  return calculateThreeYearExpiryDate(doc.effectiveDate);
+}
+
 export interface DocumentHealthAnalysis {
   status: DocumentHealthStatus;
   colorTone: 'green' | 'amber' | 'red' | 'blue';
@@ -336,6 +414,13 @@ export interface DocumentHealthAnalysis {
   daysSinceLastReview: number;
   expiryWindow: ExpiryAlertWindow;
   annualReviewDue: boolean;
+  effectiveExpiryDate: string;
+  nextReviewDate: string;
+  daysUntilNextReview: number | null;
+  missingEffectiveDate: boolean;
+  isAnnualDocument: boolean;
+  annualRenewalDue: boolean;
+  documentYear: number | null;
 }
 
 export function getWorkflowStageLabel(doc: Pick<HospitalDocument, 'stage' | 'workflowSubStatus'>): string {
@@ -365,18 +450,43 @@ export function getWorkflowStageLabel(doc: Pick<HospitalDocument, 'stage' | 'wor
 
 export function analyzeDocumentHealth(
   doc: HospitalDocument,
-  referenceDate: Date = new Date()
+  referenceDate: Date = new Date(),
+  nearExpiryDays?: number
 ): DocumentHealthAnalysis {
-  const hasValidExpiry = Boolean(
-    doc.expiryDate && doc.expiryDate.trim() && !Number.isNaN(new Date(doc.expiryDate).getTime())
+  const isAnnualDocument = isAnnualCycleCategory(doc.category);
+  const documentYear = resolveDocumentYear(doc);
+  const refWib = getWibParts(referenceDate);
+  const annualRenewalDue = Boolean(
+    isAnnualDocument && documentYear !== null && documentYear < refWib.year
   );
-  const daysUntilExpiry = hasValidExpiry ? diffInDays(doc.expiryDate, referenceDate) : 9999;
-  const hasValidReview = Boolean(
-    doc.lastReviewedAt && doc.lastReviewedAt.trim() && !Number.isNaN(new Date(doc.lastReviewedAt).getTime())
-  );
-  const daysSinceLastReview = hasValidReview
-    ? Math.max(0, -diffInDays(doc.lastReviewedAt, referenceDate))
+
+  const effectiveKey = doc.effectiveDate?.trim() ? toWibDateKeyFromValue(doc.effectiveDate) : '';
+  const hasValidEffective = Boolean(effectiveKey && /^\d{4}-\d{2}-\d{2}$/.test(effectiveKey));
+
+  const effectiveExpiryDate = resolveDocumentExpiryDate(doc);
+  const hasValidExpiry = Boolean(effectiveExpiryDate);
+  const missingEffectiveDate = !isAnnualDocument && !hasValidEffective && !hasValidExpiry;
+
+  const daysUntilExpiry = hasValidExpiry ? diffInDays(effectiveExpiryDate, referenceDate) : 9999;
+
+  const lastReviewKey = doc.lastReviewedAt?.trim() ? toWibDateKeyFromValue(doc.lastReviewedAt) : '';
+  const hasValidReview = Boolean(lastReviewKey && /^\d{4}-\d{2}-\d{2}$/.test(lastReviewKey));
+  const reviewAnchor = hasValidReview ? lastReviewKey : hasValidEffective ? effectiveKey : '';
+  const daysSinceLastReview = reviewAnchor
+    ? Math.max(0, -diffInDays(reviewAnchor, referenceDate))
     : 0;
+  const nextReviewDate = calculateNextAnnualReviewDate(doc.effectiveDate, doc.lastReviewedAt);
+  const daysUntilNextReview = nextReviewDate ? diffInDays(nextReviewDate, referenceDate) : null;
+
+  const baseMeta = {
+    effectiveExpiryDate,
+    nextReviewDate,
+    daysUntilNextReview,
+    missingEffectiveDate,
+    isAnnualDocument,
+    annualRenewalDue,
+    documentYear,
+  };
 
   if (doc.stage === 'archived') {
     return {
@@ -387,6 +497,7 @@ export function analyzeDocumentHealth(
       daysSinceLastReview,
       expiryWindow: null,
       annualReviewDue: false,
+      ...baseMeta,
     };
   }
 
@@ -405,10 +516,51 @@ export function analyzeDocumentHealth(
       daysSinceLastReview,
       expiryWindow: null,
       annualReviewDue: false,
+      ...baseMeta,
     };
   }
 
-  // Stage 6: evaluation (live / released documents)
+  // Annual-cycle documents (Program Kerja & Laporan Evaluasi)
+  if (isAnnualDocument) {
+    if (annualRenewalDue) {
+      return {
+        status: 'menunggu_pembaruan',
+        colorTone: 'amber',
+        statusLabel: `Menunggu Pembaruan Tahun ${refWib.year}`,
+        daysUntilExpiry: 9999,
+        daysSinceLastReview,
+        expiryWindow: null,
+        annualReviewDue: true,
+        ...baseMeta,
+      };
+    }
+    return {
+      status: 'berlaku',
+      colorTone: 'green',
+      statusLabel: documentYear ? `Berlaku Tahun ${documentYear}` : 'Berlaku (Siklus Tahunan)',
+      daysUntilExpiry: 9999,
+      daysSinceLastReview,
+      expiryWindow: null,
+      annualReviewDue: false,
+      ...baseMeta,
+    };
+  }
+
+  // Incomplete Master Data (missing Tanggal Efektif & Tanggal Expired)
+  if (missingEffectiveDate) {
+    return {
+      status: 'data_belum_lengkap',
+      colorTone: 'amber',
+      statusLabel: 'Data Belum Lengkap',
+      daysUntilExpiry: 9999,
+      daysSinceLastReview,
+      expiryWindow: null,
+      annualReviewDue: false,
+      ...baseMeta,
+    };
+  }
+
+  // Stage 6: evaluation (live / released regulatory documents)
   if (hasValidExpiry && daysUntilExpiry < 0) {
     return {
       status: 'expired',
@@ -418,21 +570,30 @@ export function analyzeDocumentHealth(
       daysSinceLastReview,
       expiryWindow: 'Expired',
       annualReviewDue: false,
+      ...baseMeta,
     };
   }
 
   let expiryWindow: ExpiryAlertWindow = null;
   if (hasValidExpiry) {
-    if (daysUntilExpiry <= 30) {
-      expiryWindow = 'H-1 Bulan';
-    } else if (daysUntilExpiry <= 90) {
-      expiryWindow = 'H-3 Bulan';
-    } else if (daysUntilExpiry <= 180) {
-      expiryWindow = 'H-6 Bulan';
+    if (typeof nearExpiryDays === 'number' && nearExpiryDays > 0) {
+      if (daysUntilExpiry <= 30) {
+        expiryWindow = 'H-1 Bulan';
+      } else if (daysUntilExpiry <= nearExpiryDays) {
+        expiryWindow = daysUntilExpiry <= 90 ? 'H-3 Bulan' : 'H-6 Bulan';
+      }
+    } else {
+      if (daysUntilExpiry <= 30) {
+        expiryWindow = 'H-1 Bulan';
+      } else if (daysUntilExpiry <= 90) {
+        expiryWindow = 'H-3 Bulan';
+      } else if (daysUntilExpiry <= 180) {
+        expiryWindow = 'H-6 Bulan';
+      }
     }
   }
 
-  const annualReviewDue = hasValidReview && daysSinceLastReview >= 365;
+  const annualReviewDue = Boolean(reviewAnchor) && daysSinceLastReview >= 365;
 
   if (expiryWindow !== null) {
     return {
@@ -443,6 +604,7 @@ export function analyzeDocumentHealth(
       daysSinceLastReview,
       expiryWindow,
       annualReviewDue,
+      ...baseMeta,
     };
   }
 
@@ -450,11 +612,12 @@ export function analyzeDocumentHealth(
     return {
       status: 'perlu_review',
       colorTone: 'amber',
-      statusLabel: 'Wajib Review Tahunan',
+      statusLabel: 'Perlu Review Tahunan',
       daysUntilExpiry,
       daysSinceLastReview,
       expiryWindow: null,
       annualReviewDue: true,
+      ...baseMeta,
     };
   }
 
@@ -466,6 +629,7 @@ export function analyzeDocumentHealth(
     daysSinceLastReview,
     expiryWindow: null,
     annualReviewDue: false,
+    ...baseMeta,
   };
 }
 
@@ -515,6 +679,117 @@ export function getNextDocumentNumber(
   return {
     docNumber: `${padded}/${catCode}/${unitCode}/MHKN/${year}`,
     sequenceNumber: nextSeq,
+  };
+}
+
+/**
+ * Validasi kesesuaian pola penomoran resmi MHKN (misal: 001/SPO/IGD/MHKN/2026 atau SK-DIR/MHKN/...).
+ * Mengembalikan warning bila format manual tidak standar, namun tidak memblokir input manual QR yang sah.
+ */
+export function validateDocNumberPattern(
+  docNumber: string,
+  category: DocumentCategory
+): { valid: boolean; warning?: string } {
+  const clean = docNumber.trim();
+  if (!clean) {
+    return { valid: false, warning: 'Nomor dokumen wajib diisi.' };
+  }
+  const hasSlash = clean.includes('/') || clean.includes('-');
+  const hasDigits = /\d/.test(clean);
+  if (!hasSlash || !hasDigits || clean.length < 6) {
+    return {
+      valid: true,
+      warning: `Format "${clean}" belum mengikuti pola standar MHKN (contoh: 001/${CATEGORY_CODES[category]}/UNIT/MHKN/${getWibParts(new Date()).year}). Pastikan sudah sesuai Master Penomoran.`,
+    };
+  }
+  return { valid: true };
+}
+
+/**
+ * Menghasilkan Rekomendasi Nomor Dokumen Berikutnya dengan membaca:
+ * 1) Seluruh dokumen aktif/arsip di database,
+ * 2) Master Data Penomoran Google Sheets MHKN, dan
+ * 3) Daftar Permintaan Nomor SK yang sudah terbit.
+ * Menjamin nomor rekomendasi tidak pernah duplikat.
+ */
+export function recommendNextDocNumberFromMaster(params: {
+  documents: Pick<HospitalDocument, 'id' | 'docNumber' | 'category' | 'unit' | 'sequenceNumber'>[];
+  numberingRequests?: Pick<NumberingRequest, 'id' | 'category' | 'unit' | 'issuedDocNumber'>[];
+  category: DocumentCategory;
+  unit: HospitalUnit;
+  year?: number;
+  masterUnits?: UnitMasterEntry[];
+}): {
+  recommendedNumber: string;
+  sequenceNumber: number;
+  lastMasterNumber: string | null;
+  checkedRecordsCount: number;
+} {
+  const {
+    documents,
+    numberingRequests = [],
+    category,
+    unit,
+    year = getWibParts(new Date()).year,
+    masterUnits = DEFAULT_MASTER_UNITS,
+  } = params;
+
+  const catCode = CATEGORY_CODES[category];
+  const unitCode = getUnitCode(unit, masterUnits);
+
+  const usedNormalized = new Set<string>();
+  let maxSeq = 0;
+  let lastMasterNumber: string | null = null;
+  let checkedRecordsCount = 0;
+
+  const inspectCandidate = (
+    candNum: string | undefined,
+    candCategory: DocumentCategory | undefined,
+    candUnit: string | undefined,
+    candSeq?: number
+  ) => {
+    const clean = (candNum ?? '').trim();
+    if (clean && !clean.toLowerCase().startsWith('draft/') && clean !== PENDING_DOC_NUMBER_LABEL) {
+      usedNormalized.add(clean.toLowerCase());
+    }
+    if (candCategory !== category) return;
+    if (candUnit && !areUnitsEquivalent(candUnit, unit, masterUnits)) return;
+    checkedRecordsCount += 1;
+    const seq = Math.max(
+      Number.isFinite(candSeq) ? (candSeq as number) : 0,
+      extractSequenceFromDocNumber(clean) ?? 0
+    );
+    if (seq >= maxSeq && clean) {
+      if (seq > maxSeq || !lastMasterNumber) {
+        lastMasterNumber = clean;
+      }
+      maxSeq = seq;
+    }
+  };
+
+  for (const doc of documents) {
+    inspectCandidate(doc.docNumber, doc.category, doc.unit, doc.sequenceNumber);
+  }
+  for (const rec of MHKN_PENOMORAN_RECORDS) {
+    const recCat = (rec.category as DocumentCategory) || undefined;
+    inspectCandidate(rec.docNumber, recCat, rec.unit);
+  }
+  for (const req of numberingRequests) {
+    inspectCandidate(req.issuedDocNumber, req.category, req.unit);
+  }
+
+  let nextSeq = maxSeq + 1;
+  let candidate = `${String(nextSeq).padStart(3, '0')}/${catCode}/${unitCode}/MHKN/${year}`;
+  while (usedNormalized.has(candidate.toLowerCase())) {
+    nextSeq += 1;
+    candidate = `${String(nextSeq).padStart(3, '0')}/${catCode}/${unitCode}/MHKN/${year}`;
+  }
+
+  return {
+    recommendedNumber: candidate,
+    sequenceNumber: nextSeq,
+    lastMasterNumber,
+    checkedRecordsCount,
   };
 }
 
@@ -621,16 +896,18 @@ export function isManagerReviewer(user: UserAccount | null | undefined): boolean
 }
 
 /**
- * Kadep / Kadiv scope: returns configured managedUnits (or fallback to primary unit).
+ * Returns configured managedUnits (supporting Kadep, Kadiv, and multi-unit accounts such as Ancillary).
  */
 export function getApproverManagedUnits(user: UserAccount | null | undefined): HospitalUnit[] {
   if (!user) return [];
-  const role = normalizeUserRole(user.role, user.positionLevel);
-  if (role !== 'kadep' && role !== 'kadiv') return [];
   if (Array.isArray(user.managedUnits) && user.managedUnits.length > 0) {
     return user.managedUnits;
   }
-  return [user.unit];
+  const role = normalizeUserRole(user.role, user.positionLevel);
+  if (role === 'kadep' || role === 'kadiv' || role === 'kanit') {
+    return [user.unit];
+  }
+  return [];
 }
 
 export function canCreateRegulation(user: UserAccount | null | undefined): boolean {
@@ -651,6 +928,9 @@ export function getAllowedInputUnits(
   const role = normalizeUserRole(user.role, user.positionLevel);
   if (role === 'direktur') return [];
   if (role === 'admin_qr') return [...availableUnits];
+  if (Array.isArray(user.managedUnits) && user.managedUnits.length > 0) {
+    return user.managedUnits;
+  }
   if (role === 'kadep' || role === 'kadiv') return getApproverManagedUnits(user);
   if (isKanitUser(user)) return [user.unit];
   return [];
@@ -665,7 +945,9 @@ export function canInputForUnit(
   const role = normalizeUserRole(user.role, user.positionLevel);
   if (role === 'direktur') return false;
   if (role === 'admin_qr') return true;
-  return getAllowedInputUnits(user, availableUnits).includes(unit);
+  return getAllowedInputUnits(user, availableUnits).some((allowed) =>
+    areUnitsEquivalent(allowed, unit)
+  );
 }
 
 /** ONLY Admin QR may set or edit document expiry dates */
@@ -1222,7 +1504,7 @@ export function buildTitleSyncedFileName(
   return `${normalizedStem}${ext}`;
 }
 
-/** ONLY Admin QR may grant/preview/apply CC or UNCC stamps */
+/** ONLY Admin QR may grant/preview/apply CC (Controlled Copy) stamps */
 export function canManageCopyStamps(user: UserAccount | null | undefined): boolean {
   return Boolean(user && user.active && user.role === 'admin_qr');
 }
@@ -1230,13 +1512,13 @@ export function canManageCopyStamps(user: UserAccount | null | undefined): boole
 export function canApproveKadep(user: UserAccount | null | undefined, unit?: HospitalUnit): boolean {
   if (!isKadepUser(user)) return false;
   if (!unit) return true;
-  return getApproverManagedUnits(user).includes(unit);
+  return getApproverManagedUnits(user).some((u) => areUnitsEquivalent(u, unit));
 }
 
 export function canApproveKadiv(user: UserAccount | null | undefined, unit?: HospitalUnit): boolean {
   if (!isKadivUser(user)) return false;
   if (!unit) return true;
-  return getApproverManagedUnits(user).includes(unit);
+  return getApproverManagedUnits(user).some((u) => areUnitsEquivalent(u, unit));
 }
 
 export function canApproveForUnit(user: UserAccount | null | undefined, unit: HospitalUnit): boolean {
@@ -1245,7 +1527,12 @@ export function canApproveForUnit(user: UserAccount | null | undefined, unit: Ho
 
 export function canEditUnit(user: UserAccount, unit: HospitalUnit): boolean {
   if (user.role === 'admin_qr') return true;
-  if (isKanitUser(user)) return user.unit === unit;
+  if (isKanitUser(user)) {
+    if (Array.isArray(user.managedUnits) && user.managedUnits.length > 0) {
+      return user.managedUnits.some((u) => areUnitsEquivalent(u, unit));
+    }
+    return areUnitsEquivalent(user.unit, unit);
+  }
   return false;
 }
 
@@ -1483,7 +1770,9 @@ export function hasCompleteSignedReleasePackage(
 export function isDuplicateDocumentNumber(
   documents: Pick<HospitalDocument, 'id' | 'docNumber'>[],
   candidateNumber: string,
-  excludeDocId?: string
+  excludeDocId?: string,
+  numberingRequests?: Pick<NumberingRequest, 'id' | 'issuedDocNumber'>[],
+  excludeRequestId?: string
 ): boolean {
   const normalized = candidateNumber.trim().toLowerCase();
   if (
@@ -1493,9 +1782,20 @@ export function isDuplicateDocumentNumber(
   ) {
     return false;
   }
-  return documents.some(
+  const dupInDocs = documents.some(
     (doc) => doc.id !== excludeDocId && doc.docNumber.trim().toLowerCase() === normalized
   );
+  if (dupInDocs) return true;
+  if (numberingRequests && numberingRequests.length > 0) {
+    const dupInReqs = numberingRequests.some(
+      (req) =>
+        req.id !== excludeRequestId &&
+        Boolean(req.issuedDocNumber?.trim()) &&
+        req.issuedDocNumber!.trim().toLowerCase() === normalized
+    );
+    if (dupInReqs) return true;
+  }
+  return false;
 }
 
 export function isValidNotulenPdfFileName(fileName: string): boolean {
@@ -1736,11 +2036,12 @@ export function getReleaseMilestones(
     Boolean(doc.ccCompleted) ||
     (doc.stage === 'evaluation' && Boolean(doc.distributed));
 
-  const copyLabel = doc.copyStampType === 'uncc' ? 'UNCC' : 'CC';
+  const copyLabel = 'CC';
 
   const activeLinkedUmand = linkedUmand && !linkedUmand.cancelledAt ? linkedUmand : undefined;
   const umanDone =
     Boolean(activeLinkedUmand) ||
+    doc.socializationStatus === 'sosialisasi_selesai' ||
     Boolean(doc.socialized && doc.linkedUmandId) ||
     (doc.stage === 'evaluation' && Boolean(doc.socialized));
 
@@ -1796,31 +2097,33 @@ export function getReleaseMilestones(
     },
   ];
 
-  // Tahap CC / UNCC HANYA berlaku untuk SPO dan Kebijakan
+  // Tahap CC (Controlled Copy) HANYA berlaku untuk SPO dan Kebijakan
   if (policy.requiresControlCopy) {
     items.push({
       key: 'cc_done',
-      label: 'Pemberian Copy (CC / UNCC)',
+      label: 'Pemberian Copy (CC)',
       completed: ccDone,
-      statusLabel: ccDone ? `${copyLabel} Terpasang` : 'Belum Proses CC / UNCC',
+      statusLabel: ccDone ? `${copyLabel} Terpasang` : 'Belum Proses CC',
       date: doc.ccAppliedAt || doc.distributedAt || '-',
       pic: doc.ccAppliedBy || (ccDone ? doc.assignedReviewer : '-'),
     });
   }
 
-  // Tahap Sosialisasi (UMAN) HANYA berlaku untuk SPO
-  if (policy.requiresSocialization) {
+  // Tahap Sosialisasi (UMAN)
+  if (policy.requiresSocialization || doc.socializationStatus) {
     items.push({
       key: 'uman_recorded',
       label: 'Sosialisasi (UMAN)',
       completed: umanDone,
       statusLabel: umanDone
         ? activeLinkedUmand?.inputMode === 'upload'
-          ? 'Tercatat (Upload UMAN)'
-          : 'Tercatat di Portal UMAN'
-        : 'Belum Input/Upload UMAN',
-      date: activeLinkedUmand?.eventDate || doc.socializedAt || '-',
-      pic: activeLinkedUmand?.submittedBy || doc.socializedBy || '-',
+          ? 'Sosialisasi Selesai (Upload UMAN)'
+          : 'Sosialisasi Selesai · Portal UMAN'
+        : doc.socializationStatus === 'menunggu_sosialisasi'
+        ? 'Menunggu Sosialisasi Kanit'
+        : 'Belum Sosialisasi (UMAN)',
+      date: doc.socializationRecord?.socializationDate || activeLinkedUmand?.eventDate || doc.socializedAt || '-',
+      pic: doc.socializationRecord?.submittedBy || activeLinkedUmand?.submittedBy || doc.socializedBy || '-',
     });
   }
 
@@ -1838,9 +2141,9 @@ export function getReleaseMilestones(
 
 /**
  * Hard release gate adapted strictly per document category:
- * - SPO: Required TTD + CC/UNCC + Sosialisasi UMAN -> Rilis
- * - Kebijakan: Required TTD + CC/UNCC -> Rilis (NO Sosialisasi UMAN)
- * - Pedoman, Panduan, Program Kerja, Laporan Evaluasi, SK: Required TTD -> Rilis (NO CC/UNCC, NO Sosialisasi UMAN)
+ * - SPO: Required TTD + CC + Sosialisasi UMAN -> Rilis
+ * - Kebijakan: Required TTD + CC -> Rilis
+ * - Pedoman, Panduan, Program Kerja, Laporan Evaluasi, SK: Required TTD -> Rilis
  */
 export function canFinalizeDocumentRelease(
   doc: HospitalDocument,
@@ -1869,13 +2172,13 @@ export function canFinalizeDocumentRelease(
   }
   if (policy.requiresControlCopy) {
     if (!doc.ccCompleted || !doc.postCcPdfFileName || !doc.postCcWordFileName) {
-      missing.push('Proses pemberian stempel CC / UNCC resmi oleh Admin QR belum disimpan final.');
+      missing.push('Proses pemberian stempel CC resmi oleh Admin QR belum disimpan final.');
     }
   }
   if (policy.requiresSocialization) {
     const activeUmand = linkedUmand && !linkedUmand.cancelledAt ? linkedUmand : undefined;
-    if (!activeUmand && !doc.linkedUmandId) {
-      missing.push('Input UMAN / Upload UMAN belum tercatat dan terhubung ke Portal UMAN.');
+    if (!activeUmand && !doc.linkedUmandId && doc.socializationStatus !== 'sosialisasi_selesai') {
+      missing.push('Input UMAN / Sosialisasi Dokumen belum tercatat dan terhubung ke Portal UMAN.');
     }
   }
 
@@ -2377,7 +2680,10 @@ export function isWorkflowEventRelevantToRole(
       evt.eventType === 'doc_number_issued' ||
       evt.eventType === 'numbering_requested' ||
       evt.eventType === 'numbering_issued' ||
-      evt.eventType === 'numbering_rejected'
+      evt.eventType === 'numbering_rejected' ||
+      evt.eventType === 'review_submitted' ||
+      evt.eventType === 'socialization_requested' ||
+      evt.eventType === 'socialization_completed'
     );
   }
   if (role === 'direktur') {
@@ -2395,7 +2701,9 @@ export function isWorkflowEventRelevantToRole(
       evt.eventType === 'document_released' ||
       evt.eventType === 'doc_number_issued' ||
       evt.eventType === 'numbering_issued' ||
-      evt.eventType === 'numbering_rejected'
+      evt.eventType === 'numbering_rejected' ||
+      evt.eventType === 'review_submitted' ||
+      evt.eventType === 'socialization_completed'
     );
   }
   if (role === 'kadiv') {
@@ -2409,7 +2717,9 @@ export function isWorkflowEventRelevantToRole(
       evt.eventType === 'document_released' ||
       evt.eventType === 'doc_number_issued' ||
       evt.eventType === 'numbering_issued' ||
-      evt.eventType === 'numbering_rejected'
+      evt.eventType === 'numbering_rejected' ||
+      evt.eventType === 'review_submitted' ||
+      evt.eventType === 'socialization_completed'
     );
   }
   return (
@@ -2421,19 +2731,22 @@ export function isWorkflowEventRelevantToRole(
     evt.eventType === 'document_released' ||
     evt.eventType === 'doc_number_issued' ||
     evt.eventType === 'numbering_issued' ||
-    evt.eventType === 'numbering_rejected'
+    evt.eventType === 'numbering_rejected' ||
+    evt.eventType === 'socialization_requested' ||
+    evt.eventType === 'socialization_completed'
   );
 }
 
 /**
- * Generates actionable notifications for all regulation workflow stages + expiry/annual review.
+ * Generates actionable notifications for all regulation workflow stages + expiry/annual review + socialization.
  * When `user` is provided, strictly scopes every notification to the user's role & unit authority.
  */
 export function buildPortalNotifications(
   documents: HospitalDocument[],
   referenceDate: Date = new Date(),
   workflowEvents: WorkflowEventNotification[] = [],
-  user?: UserAccount | null
+  user?: UserAccount | null,
+  nearExpiryDays?: number
 ): PortalNotification[] {
   if (user && !user.active) return [];
 
@@ -2663,11 +2976,49 @@ export function buildPortalNotifications(
       continue;
     }
 
-    // Stage 6: Document Expiration & Periodic Annual Review Alerts
+    // Stage 6: Document Expiration, Periodic Annual Review, Annual Renewal & Socialization Alerts
     if (doc.stage === 'evaluation') {
-      const health = analyzeDocumentHealth(doc, referenceDate);
-      if (health.expiryWindow !== null) {
+      // Pending socialization request sent by QR to Unit Kanit
+      if (doc.socializationStatus === 'menunggu_sosialisasi' && (!userRole || userRole === 'kanit' || userRole === 'admin_qr')) {
+        const reqDate = doc.socializationRequestedAt || doc.releasedAt || doc.createdAt;
+        alerts.push({
+          id: `notif-soc-${doc.id}`,
+          docId: doc.id,
+          docNumber: doc.docNumber,
+          docTitle: doc.title,
+          unit: doc.unit,
+          category: 'workflow',
+          severity: 'warning',
+          badgeLabel: 'DOKUMEN MEMERLUKAN SOSIALISASI',
+          title: `Dokumen Memerlukan Sosialisasi: ${doc.title}`,
+          description: `Unit ${doc.unit} diminta melaksanakan sosialisasi dokumen ${doc.category} ini dan menginput bukti ke Portal UMAN.`,
+          deadlineDate: addDaysIso(reqDate, 14),
+          daysRemaining: diffInDays(addDaysIso(reqDate, 14), referenceDate),
+          targetAction: 'socialization',
+        });
+      }
+
+      const health = analyzeDocumentHealth(doc, referenceDate, nearExpiryDays);
+      if (health.isAnnualDocument && health.annualRenewalDue) {
+        alerts.push({
+          id: `notif-annual-renew-${doc.id}`,
+          docId: doc.id,
+          docNumber: doc.docNumber,
+          docTitle: doc.title,
+          unit: doc.unit,
+          category: 'expiry',
+          severity: 'warning',
+          badgeLabel: 'MENUNGGU PEMBARUAN',
+          title: doc.title,
+          description: `${getRegulationFolderLabel(doc.category)} tahun ${health.documentYear ?? '-'} telah memasuki periode tahun baru. Segera buat dokumen tahun berjalan untuk Unit ${doc.unit}.`,
+          deadlineDate: getWibDateKey(referenceDate),
+          daysRemaining: 0,
+          targetAction: 'review_dokumen',
+        });
+      } else if (health.expiryWindow !== null) {
         const isCritical = health.expiryWindow === 'Expired' || health.expiryWindow === 'H-1 Bulan';
+        const expDateDisp = health.effectiveExpiryDate || doc.expiryDate;
+        const nextRevDisp = health.nextReviewDate ? formatWibDateOnly(health.nextReviewDate) : '-';
         alerts.push({
           id: `notif-expiry-${doc.id}`,
           docId: doc.id,
@@ -2678,18 +3029,19 @@ export function buildPortalNotifications(
           severity: isCritical ? 'critical' : 'warning',
           badgeLabel:
             health.expiryWindow === 'Expired'
-              ? `Expired (${Math.abs(health.daysUntilExpiry)} hari lalu)`
-              : `Mendekati Expired · ${health.expiryWindow}`,
+              ? `EXPIRED (${Math.abs(health.daysUntilExpiry)} hari lalu)`
+              : `MENDEKATI EXPIRED · ${health.expiryWindow}`,
           title: doc.title,
           description:
             health.expiryWindow === 'Expired'
-              ? `Masa berlaku berakhir pada ${formatWibDateOnly(doc.expiryDate)}. Segera lakukan Revisi / Renewal atau arsipkan sebagai Obsolete.`
-              : `Masa berlaku berakhir dalam ${health.daysUntilExpiry} hari (${formatWibDateOnly(doc.expiryDate)}). Jadwalkan evaluasi bersama Unit ${doc.unit}.`,
-          deadlineDate: doc.expiryDate,
+              ? `Jenis: ${getRegulationFolderLabel(doc.category)} · Unit ${doc.unit} · Efektif: ${doc.effectiveDate ? formatWibDateOnly(doc.effectiveDate) : '-'} · Expired: ${formatWibDateOnly(expDateDisp)}. Tindak lanjut: Lakukan Review Dokumen / Revisi atau Obsolete.`
+              : `Jenis: ${getRegulationFolderLabel(doc.category)} · Unit ${doc.unit} · Efektif: ${doc.effectiveDate ? formatWibDateOnly(doc.effectiveDate) : '-'} · Expired: ${formatWibDateOnly(expDateDisp)} (Sisa ${health.daysUntilExpiry} hari) · Review Berikutnya: ${nextRevDisp}.`,
+          deadlineDate: expDateDisp,
           daysRemaining: health.daysUntilExpiry,
-          targetAction: 'document_detail',
+          targetAction: 'review_dokumen',
         });
       } else if (health.annualReviewDue) {
+        const expDateDisp = health.effectiveExpiryDate || doc.expiryDate;
         alerts.push({
           id: `notif-annual-${doc.id}`,
           docId: doc.id,
@@ -2698,12 +3050,12 @@ export function buildPortalNotifications(
           unit: doc.unit,
           category: 'expiry',
           severity: 'warning',
-          badgeLabel: 'Wajib Review Tahunan',
+          badgeLabel: 'PERLU REVIEW',
           title: doc.title,
-          description: `Terakhir ditinjau ${formatWibDateOnly(doc.lastReviewedAt)} (${health.daysSinceLastReview} hari lalu). Wajib evaluasi berkala minimal 1 tahun sekali.`,
-          deadlineDate: doc.expiryDate,
+          description: `Jenis: ${getRegulationFolderLabel(doc.category)} · Unit ${doc.unit} · Review terakhir ${doc.lastReviewedAt ? formatWibDateOnly(doc.lastReviewedAt) : '-'} (${health.daysSinceLastReview} hari lalu) · Jadwal Review: ${health.nextReviewDate ? formatWibDateOnly(health.nextReviewDate) : '-'}. Segera lakukan Review Tahunan.`,
+          deadlineDate: expDateDisp || health.nextReviewDate,
           daysRemaining: Math.min(health.daysUntilExpiry, 14),
-          targetAction: 'document_detail',
+          targetAction: 'review_dokumen',
         });
       }
     }
@@ -2897,7 +3249,7 @@ export interface RoleLeftNotificationItem {
   remainingLabel: string;
   timestamp: string;
   daysRemaining: number;
-  targetSubTab: 'files' | 'revisions' | 'approvals' | 'input';
+  targetSubTab: 'files' | 'revisions' | 'approvals' | 'input' | 'review_dokumen';
   numberingRequestId?: string;
   isEventLog?: boolean;
 }
@@ -2919,22 +3271,27 @@ export interface LoginNotificationSummary {
   message: string;
 }
 
-export function isUnitInRoleScope(user: UserAccount, unit: HospitalUnit): boolean {
+export function isUnitInRoleScope(
+  user: UserAccount,
+  unit: HospitalUnit,
+  masterUnits: UnitMasterEntry[] = DEFAULT_MASTER_UNITS
+): boolean {
   const role = normalizeUserRole(user.role, user.positionLevel);
   if (role === 'admin_qr' || role === 'direktur') return true;
-  if (role === 'kadep' || role === 'kadiv') {
-    const scope =
-      user.managedUnits && user.managedUnits.length > 0 ? user.managedUnits : [user.unit];
-    return scope.includes(unit);
+  if (Array.isArray(user.managedUnits) && user.managedUnits.length > 0) {
+    return user.managedUnits.some((u) => areUnitsEquivalent(u, unit, masterUnits));
   }
-  return user.unit === unit;
+  if (role === 'kadep' || role === 'kadiv') {
+    return areUnitsEquivalent(user.unit, unit, masterUnits);
+  }
+  return areUnitsEquivalent(user.unit, unit, masterUnits);
 }
 
 function isDocumentSubmitterOrUnitKanit(user: UserAccount, doc: HospitalDocument): boolean {
   if (doc.createdByUserId) {
-    return doc.createdByUserId === user.id;
+    return doc.createdByUserId === user.id || isUnitInRoleScope(user, doc.unit);
   }
-  return user.unit === doc.unit;
+  return isUnitInRoleScope(user, doc.unit);
 }
 
 function formatReturnerLabel(doc: HospitalDocument): string {
@@ -3002,7 +3359,9 @@ function mapWorkflowEventToLeftItem(
       : 'blue';
 
   const targetSubTab: RoleLeftNotificationItem['targetSubTab'] =
-    evt.targetAction === 'numbering_requests'
+    evt.targetAction === 'review_dokumen'
+      ? 'review_dokumen'
+      : evt.targetAction === 'numbering_requests'
       ? 'input'
       : evt.targetAction === 'document_detail'
       ? 'files'
@@ -3044,7 +3403,8 @@ export function buildRoleLeftNotifications(
   user: UserAccount | null | undefined,
   referenceDate: Date = new Date(),
   workflowEvents: WorkflowEventNotification[] = [],
-  numberingRequests: NumberingRequest[] = []
+  numberingRequests: NumberingRequest[] = [],
+  nearExpiryDays?: number
 ): RoleLeftNotificationItem[] {
   if (!user || !user.active) return [];
 
@@ -3584,10 +3944,63 @@ export function buildRoleLeftNotifications(
       }
     }
 
-    // 2. Expiry & Annual Review notifications for released documents in scope (UNCHANGED)
+    // 2. Socialization, Expiry & Annual Review notifications for released documents in scope
     if (doc.stage === 'evaluation') {
-      const health = analyzeDocumentHealth(doc, referenceDate);
-      if (health.expiryWindow === 'Expired') {
+      if (doc.socializationStatus === 'menunggu_sosialisasi' && (role === 'kanit' || role === 'admin_qr')) {
+        const reqTs = doc.socializationRequestedAt || doc.releasedAt || lastTs;
+        pushUnique({
+          id: `left-soc-${doc.id}`,
+          docId: doc.id,
+          docNumber: doc.docNumber,
+          docTitle: doc.title,
+          docCategory: doc.category,
+          docCategoryLabel: categoryLabel,
+          unit: doc.unit,
+          kind: 'review',
+          eventType: 'masuk',
+          eventBadgeLabel: 'Sosialisasi',
+          tone: 'orange',
+          severity: 'warning',
+          soundType: 'biasa',
+          isUrgentExpiry: false,
+          stageLabel: 'Tahap Sosialisasi Dokumen',
+          statusLabel: 'DOKUMEN MEMERLUKAN SOSIALISASI',
+          notificationText: `Dokumen memerlukan sosialisasi: ${doc.title}, ${categoryLabel} · ${doc.unit}`,
+          remainingLabel: 'Lengkapi form sosialisasi & bukti UMAN',
+          timestamp: reqTs,
+          daysRemaining: 0,
+          targetSubTab: 'approvals',
+        });
+      }
+
+      const health = analyzeDocumentHealth(doc, referenceDate, nearExpiryDays);
+      const expDateDisp = health.effectiveExpiryDate || doc.expiryDate;
+
+      if (health.isAnnualDocument && health.annualRenewalDue) {
+        pushUnique({
+          id: `left-annual-${doc.id}`,
+          docId: doc.id,
+          docNumber: doc.docNumber,
+          docTitle: doc.title,
+          docCategory: doc.category,
+          docCategoryLabel: categoryLabel,
+          unit: doc.unit,
+          kind: 'expiry',
+          eventType: 'expiry',
+          eventBadgeLabel: 'Pembaruan Tahunan',
+          tone: 'orange',
+          severity: 'warning',
+          soundType: 'biasa',
+          isUrgentExpiry: false,
+          stageLabel: 'Dokumen Siklus Tahunan',
+          statusLabel: 'Menunggu Pembaruan Tahunan',
+          notificationText: `Menunggu pembaruan tahunan: ${doc.title}, ${categoryLabel} · ${doc.unit}`,
+          remainingLabel: `Periode tahun ${health.documentYear ?? '-'} berakhir`,
+          timestamp: doc.effectiveDate || lastTs,
+          daysRemaining: 0,
+          targetSubTab: 'files',
+        });
+      } else if (health.expiryWindow === 'Expired') {
         pushUnique({
           id: `left-exp-${doc.id}`,
           docId: doc.id,
@@ -3606,8 +4019,8 @@ export function buildRoleLeftNotifications(
           stageLabel: 'Masa Berlaku Berakhir',
           statusLabel: 'Kedaluwarsa (Expired)',
           notificationText: `Dokumen expired: ${doc.title}, ${categoryLabel} · ${doc.unit}`,
-          remainingLabel: `Lewat ${Math.abs(health.daysUntilExpiry)} hari (${formatWibDateOnly(doc.expiryDate)})`,
-          timestamp: doc.expiryDate || lastTs,
+          remainingLabel: `Lewat ${Math.abs(health.daysUntilExpiry)} hari (${formatWibDateOnly(expDateDisp)})`,
+          timestamp: expDateDisp || lastTs,
           daysRemaining: health.daysUntilExpiry,
           targetSubTab: 'files',
         });
@@ -3631,8 +4044,8 @@ export function buildRoleLeftNotifications(
           stageLabel: `Masa Berlaku · ${health.expiryWindow}`,
           statusLabel: `Mendekati Expired · ${health.expiryWindow}`,
           notificationText: `Mendekati expired (${health.expiryWindow}): ${doc.title}, ${categoryLabel} · ${doc.unit}`,
-          remainingLabel: `Sisa ${health.daysUntilExpiry} hari (${formatWibDateOnly(doc.expiryDate)})`,
-          timestamp: doc.expiryDate || lastTs,
+          remainingLabel: `Sisa ${health.daysUntilExpiry} hari (${formatWibDateOnly(expDateDisp)})`,
+          timestamp: expDateDisp || lastTs,
           daysRemaining: health.daysUntilExpiry,
           targetSubTab: 'files',
         });
@@ -3653,8 +4066,8 @@ export function buildRoleLeftNotifications(
           soundType: 'biasa',
           isUrgentExpiry: false,
           stageLabel: 'Evaluasi Berkala 1 Tahun',
-          statusLabel: 'Wajib Review Tahunan',
-          notificationText: `Wajib review tahunan: ${doc.title}, ${categoryLabel} · ${doc.unit}`,
+          statusLabel: 'Perlu Review Tahunan',
+          notificationText: `Perlu review tahunan: ${doc.title}, ${categoryLabel} · ${doc.unit}`,
           remainingLabel: `${health.daysSinceLastReview} hari sejak review terakhir`,
           timestamp: doc.lastReviewedAt || lastTs,
           daysRemaining: Math.min(health.daysUntilExpiry, 14),

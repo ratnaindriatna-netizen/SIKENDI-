@@ -1557,11 +1557,11 @@ export const DocumentInputTab: React.FC = () => {
                     )}
                   </div>
                   <h2 className="text-base font-bold text-slate-900">
-                    Pengajuan Penomoran ke Departemen QR — {categoryLabel}
+                    Permintaan Nomor SK ke Departemen QR — {categoryLabel}
                   </h2>
                   <p className="text-xs text-slate-600">
-                    Untuk <strong>Pedoman, Panduan, dan SK</strong>, ajukan penomoran ke Departemen QR
-                    terlebih dahulu. Setelah QR menerbitkan Nomor Dokumen resmi, klik{' '}
+                    Untuk <strong>Pedoman, Panduan, dan SK Tim</strong>, ajukan permintaan nomor SK ke Departemen QR
+                    terlebih dahulu. Setelah QR menerbitkan Nomor SK resmi, klik{' '}
                     <strong>Lanjut Input Dokumen</strong> agar nomor terpasang otomatis.
                   </p>
                 </div>
@@ -1575,7 +1575,7 @@ export const DocumentInputTab: React.FC = () => {
                   className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#0065A4] to-[#0284C7] px-4 py-2 text-xs font-semibold text-white hover:from-[#004E82] hover:to-[#0065A4] shadow-sm transition-all whitespace-nowrap shrink-0"
                 >
                   <Plus className="w-3.5 h-3.5" />
-                  <span>{showNumberingForm ? 'Tutup Form Pengajuan' : 'Ajukan Penomoran'}</span>
+                  <span>{showNumberingForm ? 'Tutup Form Pengajuan' : 'AJUKAN PERMINTAAN NOMOR SK'}</span>
                 </button>
               </div>
 
@@ -1707,10 +1707,18 @@ export const DocumentInputTab: React.FC = () => {
                       ).docNumber;
                       const statusBadge =
                         req.status === 'diterbitkan'
-                          ? { label: 'Diterbitkan', cls: 'bg-emerald-50 text-emerald-800 border-emerald-200' }
+                          ? req.usedDocumentId
+                            ? {
+                                label: 'NOMOR SK DIBERIKAN · SUDAH DIINPUT',
+                                cls: 'bg-sky-50 text-[#004E82] border-sky-200',
+                              }
+                            : {
+                                label: 'NOMOR SK DIBERIKAN · MENUNGGU INPUT DOKUMEN',
+                                cls: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+                              }
                           : req.status === 'ditolak'
-                          ? { label: 'Ditolak', cls: 'bg-rose-50 text-rose-800 border-rose-200' }
-                          : { label: 'Menunggu', cls: 'bg-amber-50 text-amber-800 border-amber-200' };
+                          ? { label: 'DITOLAK', cls: 'bg-rose-50 text-rose-800 border-rose-200' }
+                          : { label: 'MENUNGGU NOMOR SK', cls: 'bg-amber-50 text-amber-800 border-amber-200' };
 
                       return (
                         <div
@@ -2147,8 +2155,9 @@ export const DocumentInputTab: React.FC = () => {
                 }`}
               />
               <p className="text-[11px] text-slate-600">
-                Dokumen <strong>{categoryLabel}</strong> memerlukan <strong>2 tanda tangan manual</strong>:{' '}
-                (1) <strong>Ketua Program / PIC</strong> yang terhubung dengan Unit {effectiveUnit} dan (2){' '}
+                Dokumen <strong>{categoryLabel}</strong> merupakan <strong>dokumen siklus tahunan</strong>{' '}
+                (dibedakan berdasarkan tahun dokumen, tanpa nomor SK &amp; tanpa masa kedaluwarsa 3 tahun regulasi), serta memerlukan{' '}
+                <strong>2 tanda tangan manual</strong>: (1) <strong>Ketua Program / PIC</strong> yang terhubung dengan Unit {effectiveUnit} dan (2){' '}
                 <strong>Direktur Rumah Sakit</strong>.
               </p>
             </div>

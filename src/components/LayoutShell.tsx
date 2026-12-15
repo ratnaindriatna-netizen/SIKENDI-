@@ -5,6 +5,7 @@ import {
   Bell,
   CalendarClock,
   ChevronRight,
+  ClipboardCheck,
   Clock,
   Database,
   FileStack,
@@ -46,6 +47,7 @@ const MODULE_META: Record<
 > = {
   dashboard: { label: 'Dashboard', shortLabel: 'Dashboard', icon: LayoutDashboard },
   documents: { label: 'Document Management', shortLabel: 'Dokumen', icon: FileStack },
+  review_dokumen: { label: 'Review Dokumen', shortLabel: 'Review', icon: ClipboardCheck },
   project: { label: 'Project', shortLabel: 'Project', icon: FolderKanban },
   accounts: { label: 'Daftar Akun', shortLabel: 'Akun', icon: Users },
   timesheets: { label: 'Timesheets', shortLabel: 'Jadwal', icon: CalendarClock },
@@ -251,6 +253,7 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
     [
       'dashboard',
       'documents',
+      'review_dokumen',
       'project',
       'accounts',
       'timesheets',

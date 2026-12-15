@@ -30,6 +30,7 @@ import { useAppStore } from '../context/AppStore';
 import { GAS_CODE_GS, GAS_INDEX_HTML } from '../data/gasTemplates';
 import { formatWibDateTime } from '../utils/wibTime';
 import { AdminDatabaseSettingsModal } from './AdminDatabaseSettingsModal';
+import { MasterDataLegacyPdfManager } from './MasterDataLegacyPdfManager';
 import { PageHeroBanner } from './PageHeroBanner';
 import { HorizontalScrollContainer } from './HorizontalScrollContainer';
 
@@ -69,7 +70,7 @@ const DATABASE_SCHEMA_SPECS: SheetSchemaSpec[] = [
       { name: 'title / category / unit / version', type: 'STRING', desc: 'Judul, jenis regulasi, unit pemilik, versi (v1.0)' },
       { name: 'effectiveDate / expiryDate / lastReviewedAt', type: 'DATE (YYYY-MM-DD)', desc: 'Masa berlaku & evaluasi berkala' },
       { name: 'stage / workflowSubStatus', type: 'ENUM', desc: 'draft → kadep_review → kadiv_review → qr_review → ready_to_print → pending_verification → evaluation | archived' },
-      { name: 'copyStampType / ccUnits / ccCompleted', type: 'ENUM / CSV / BOOL', desc: 'Jenis salinan (CC / UNCC), unit penerima, status selesai' },
+      { name: 'copyStampType / ccUnits / ccCompleted', type: 'ENUM / CSV / BOOL', desc: 'Jenis salinan Controlled Copy (CC), unit penerima, status selesai' },
       { name: 'ccAppliedAt / ccAppliedBy', type: 'DATETIME / STRING', desc: 'Tanggal & PIC pemasangan CC resmi' },
       { name: 'socialized / linkedUmandId / releasedAt / releasedBy', type: 'BOOL / FK / DATETIME', desc: 'Relasi UMAN & pengesahan rilis' },
     ],
@@ -842,6 +843,9 @@ export const DatabaseSyncView: React.FC = () => {
               ))}
             </div>
           </section>
+
+          {/* Master Data Dokumen Lama: Upload PDF per Baris, Koreksi Tanggal Efektif (+3 Tahun) & Pengaturan Notifikasi */}
+          <MasterDataLegacyPdfManager />
 
           {/* Sync Execution History / Error Log */}
           <section className="glass-panel overflow-hidden">

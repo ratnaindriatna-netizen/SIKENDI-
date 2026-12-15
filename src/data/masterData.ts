@@ -219,37 +219,37 @@ export const OFFICIAL_DEPARTMENT_UNIT_CODES: OfficialCodeRow[] = [
  * Unit lama pada dokumen eksisting (mis. ICU, Keperawatan, FMS/GA) tetap dipertahankan tanpa dihapus.
  */
 export const DEFAULT_MASTER_UNITS: UnitMasterEntry[] = [
-  { id: 'unit-legal', code: 'LGL', name: 'Legal', divisionCode: 'BO', active: true },
-  { id: 'unit-fms-ga', code: 'FGA', name: 'FMS & GA', divisionCode: 'FGA', active: true },
-  { id: 'unit-cssd', code: 'CSSD', name: 'CSSD', divisionCode: 'ANCL', active: true },
-  { id: 'unit-finance', code: 'FIN', name: 'Finance', divisionCode: 'FA', active: true },
-  { id: 'unit-rm', code: 'MR', name: 'Rekam Medis', divisionCode: 'ANCL', active: true },
-  { id: 'unit-pr', code: 'PR', name: 'Patient Relation', divisionCode: 'CMR', active: true },
-  { id: 'unit-it', code: 'IT', name: 'IT', divisionCode: 'BO', active: true },
-  { id: 'unit-commercial', code: 'CMR', name: 'Commercial', divisionCode: 'CMR', active: true },
-  { id: 'unit-farmasi', code: 'PHA', name: 'Farmasi', divisionCode: 'ANCL', active: true },
-  { id: 'unit-nd', code: 'ND', name: 'Nutrition & Dietetic', divisionCode: 'ANCL', active: true },
-  { id: 'unit-medis', code: 'MED', name: 'Medis', divisionCode: 'MED', active: true },
-  { id: 'unit-radiologi', code: 'RAD', name: 'Radiologi', divisionCode: 'ANCL', active: true },
-  { id: 'unit-rehab', code: 'MER', name: 'Rehabilitasi Medik', divisionCode: 'ANCL', active: true },
-  { id: 'unit-intensif', code: 'INT', name: 'Intensif', divisionCode: 'NUR', active: true },
-  { id: 'unit-nq', code: 'NQ', name: 'Nursing Quality', divisionCode: 'NUR', active: true },
-  { id: 'unit-mmck', code: 'MMCK', name: 'MMCK', divisionCode: 'NUR', active: true },
-  { id: 'unit-ldr', code: 'LDR', name: 'LDR', divisionCode: 'NUR', active: true },
-  { id: 'unit-ipd8', code: 'IPD8', name: 'IPD 8', divisionCode: 'NUR', active: true },
-  { id: 'unit-ipd7', code: 'IPD7', name: 'IPD 7', divisionCode: 'NUR', active: true },
-  { id: 'unit-ipd5', code: 'IPD5', name: 'IPD 5', divisionCode: 'NUR', active: true },
-  { id: 'unit-hd', code: 'HD', name: 'Hemodialisis', divisionCode: 'NUR', active: true },
-  { id: 'unit-cathlab', code: 'CATH', name: 'Cathlab', divisionCode: 'NUR', active: true },
-  { id: 'unit-ot', code: 'OT', name: 'OT', divisionCode: 'NUR', active: true },
-  { id: 'unit-igd', code: 'IGD', name: 'IGD', divisionCode: 'MED', active: true },
-  { id: 'unit-opd', code: 'OPD', name: 'OPD', divisionCode: 'NUR', active: true },
-  { id: 'unit-purchasing', code: 'PUR', name: 'Purchasing', divisionCode: 'FA', active: true },
-  { id: 'unit-hc', code: 'HCT', name: 'HC', divisionCode: 'BO', active: true },
-  { id: 'unit-qr', code: 'QRM', name: 'QR', divisionCode: 'BO', active: true },
-  { id: 'unit-cru', code: 'CRU', name: 'CRU', divisionCode: 'MED', active: true },
-  { id: 'unit-lab', code: 'LAB', name: 'Laboratorium', divisionCode: 'MLN', active: true },
-  { id: 'unit-ppi', code: 'PCI', name: 'PPI', divisionCode: 'MED', active: true },
+  { id: 'unit-legal', code: 'LGL', name: 'Legal', divisionCode: 'BO', division: 'Management', active: true },
+  { id: 'unit-fms-ga', code: 'FGA', name: 'FMS & GA', divisionCode: 'FGA', division: 'Management', aliases: ['FMSGA', 'FMS/GA'], active: true },
+  { id: 'unit-cssd', code: 'CSSD', name: 'CSSD', divisionCode: 'NUR', division: 'Nursing', active: true },
+  { id: 'unit-finance', code: 'FIN', name: 'Finance', divisionCode: 'FA', division: 'Management', active: true },
+  { id: 'unit-rm', code: 'MR', name: 'Rekam Medis', divisionCode: 'ANCL', division: 'Ancillary', active: true },
+  { id: 'unit-pr', code: 'PR', name: 'Patient Relation', divisionCode: 'CMR', division: 'Management', aliases: ['Public Relation'], active: true },
+  { id: 'unit-it', code: 'IT', name: 'IT', divisionCode: 'BO', division: 'Management', active: true },
+  { id: 'unit-commercial', code: 'CMR', name: 'Commercial', divisionCode: 'CMR', division: 'Management', active: true },
+  { id: 'unit-farmasi', code: 'PHA', name: 'Farmasi', divisionCode: 'ANCL', division: 'Ancillary', active: true },
+  { id: 'unit-nd', code: 'ND', name: 'Nutrition & Dietetic', divisionCode: 'ANCL', division: 'Ancillary', aliases: ['Gizi'], active: true },
+  { id: 'unit-medis', code: 'MED', name: 'Medis', divisionCode: 'MED', division: 'Medical', aliases: ['IPD', 'CRITICAL', 'MCU'], active: true },
+  { id: 'unit-radiologi', code: 'RAD', name: 'Radiologi', divisionCode: 'ANCL', division: 'Ancillary', active: true },
+  { id: 'unit-rehab', code: 'MER', name: 'Rehabilitasi Medik', divisionCode: 'ANCL', division: 'Ancillary', aliases: ['Fisioterapi'], active: true },
+  { id: 'unit-intensif', code: 'INT', name: 'Intensif', divisionCode: 'NUR', division: 'Nursing', aliases: ['Intensive', 'ICU'], active: true },
+  { id: 'unit-nq', code: 'NQ', name: 'Nursing Quality', divisionCode: 'NUR', division: 'Nursing', aliases: ['Keperawatan', 'Komkep'], active: true },
+  { id: 'unit-mmck', code: 'MMCK', name: 'MMCK', divisionCode: 'NUR', division: 'Nursing', active: true },
+  { id: 'unit-ldr', code: 'LDR', name: 'LDR', divisionCode: 'NUR', division: 'Nursing', active: true },
+  { id: 'unit-ipd8', code: 'IPD8', name: 'IPD 8', divisionCode: 'NUR', division: 'Nursing', active: true },
+  { id: 'unit-ipd7', code: 'IPD7', name: 'IPD 7', divisionCode: 'NUR', division: 'Nursing', active: true },
+  { id: 'unit-ipd5', code: 'IPD5', name: 'IPD 5', divisionCode: 'NUR', division: 'Nursing', active: true },
+  { id: 'unit-hd', code: 'HD', name: 'Hemodialisis', divisionCode: 'NUR', division: 'Nursing', aliases: ['HD'], active: true },
+  { id: 'unit-cathlab', code: 'CATH', name: 'Cathlab', divisionCode: 'NUR', division: 'Nursing', active: true },
+  { id: 'unit-ot', code: 'OT', name: 'OT', divisionCode: 'NUR', division: 'Nursing', active: true },
+  { id: 'unit-igd', code: 'IGD', name: 'IGD', divisionCode: 'NUR', division: 'Nursing', active: true },
+  { id: 'unit-opd', code: 'OPD', name: 'OPD', divisionCode: 'NUR', division: 'Nursing', active: true },
+  { id: 'unit-purchasing', code: 'PUR', name: 'Purchasing', divisionCode: 'FA', division: 'Management', active: true },
+  { id: 'unit-hc', code: 'HCT', name: 'HC', divisionCode: 'BO', division: 'Management', aliases: ['Human Capital'], active: true },
+  { id: 'unit-qr', code: 'QRM', name: 'QR', divisionCode: 'BO', division: 'Komite', aliases: ['QRM', 'QRM (Tim)'], active: true },
+  { id: 'unit-cru', code: 'CRU', name: 'CRU', divisionCode: 'MED', division: 'Management', active: true },
+  { id: 'unit-lab', code: 'LAB', name: 'Laboratorium', divisionCode: 'ANCL', division: 'Ancillary', active: true },
+  { id: 'unit-ppi', code: 'PCI', name: 'PPI', divisionCode: 'MED', division: 'Komite', aliases: ['PPI (Tim)'], active: true },
 ];
 
 export const OFFICIAL_UNIT_NAMES: string[] = DEFAULT_MASTER_UNITS.map((u) => u.name);
@@ -261,29 +261,154 @@ export const LEGACY_UNIT_CODES: Record<string, string> = {
 };
 
 /**
+ * Canonical unit alias groups so renamed/legacy units remain matched across
+ * Files (Per Unit), Daftar Akun, Review Dokumen, filters, and Master Data without duplicates.
+ */
+export const UNIT_ALIAS_GROUPS: string[][] = [
+  ['Fisioterapi', 'Rehabilitasi Medik'],
+  ['Gizi', 'Nutrition & Dietetic'],
+  ['Intensive', 'Intensif', 'ICU'],
+  ['HD', 'Hemodialisis'],
+  ['Human Capital', 'HC'],
+  ['Public Relation', 'Patient Relation'],
+  ['FMSGA', 'FMS & GA', 'FMS/GA'],
+  ['QRM (Tim)', 'QRM', 'QR'],
+  ['PPI (Tim)', 'PPI'],
+  ['MMCK', 'Nursing Quality', 'Keperawatan'],
+  ['IPD', 'Medis'],
+];
+
+/**
+ * Checks whether two unit names refer to the same canonical unit (including Master Unit aliases).
+ */
+export function areUnitsEquivalent(
+  unitA: string | undefined | null,
+  unitB: string | undefined | null,
+  masterUnits: UnitMasterEntry[] = DEFAULT_MASTER_UNITS
+): boolean {
+  const a = stripUnitWordPrefix(String(unitA ?? '')).toLowerCase();
+  const b = stripUnitWordPrefix(String(unitB ?? '')).toLowerCase();
+  if (!a || !b) return false;
+  if (a === b) return true;
+
+  for (const entry of masterUnits) {
+    const bucket = [entry.name, ...(entry.aliases ?? [])]
+      .map((item) => stripUnitWordPrefix(item).toLowerCase())
+      .filter(Boolean);
+    if (bucket.includes(a) && bucket.includes(b)) return true;
+  }
+
+  for (const group of UNIT_ALIAS_GROUPS) {
+    const lowerGroup = group.map((g) => stripUnitWordPrefix(g).toLowerCase());
+    if (lowerGroup.includes(a) && lowerGroup.includes(b)) return true;
+  }
+
+  return false;
+}
+
+/**
+ * Resolves a legacy or alias unit name to its current active name in Master Unit.
+ */
+export function resolveCanonicalUnitName(
+  rawUnit: string,
+  masterUnits: UnitMasterEntry[] = DEFAULT_MASTER_UNITS
+): string {
+  const clean = (rawUnit ?? '').trim();
+  if (!clean) return clean;
+  const matched = masterUnits.find((entry) => areUnitsEquivalent(entry.name, clean, [entry]));
+  if (matched) return matched.name;
+  const matchedAlias = masterUnits.find((entry) => areUnitsEquivalent(entry.name, clean, masterUnits));
+  return matchedAlias ? matchedAlias.name : clean;
+}
+
+/**
+ * Returns ONLY active Master Units for input dropdowns (deduplicated, retired units excluded).
+ */
+export function getActiveMasterUnitNames(
+  masterUnits: UnitMasterEntry[] = DEFAULT_MASTER_UNITS
+): string[] {
+  const seen = new Set<string>();
+  const ordered: string[] = [];
+  for (const entry of masterUnits) {
+    if (!entry.active) continue;
+    const clean = entry.name.trim();
+    const key = clean.toLowerCase();
+    if (clean && !seen.has(key)) {
+      seen.add(key);
+      ordered.push(clean);
+    }
+  }
+  return ordered;
+}
+
+/**
+ * Returns all active units belonging to a division (e.g., 'Ancillary' -> all 6 Ancillary units).
+ */
+export function getDivisionUnits(
+  division: 'Medical' | 'Ancillary' | 'Nursing' | 'Komite' | 'Management',
+  masterUnits: UnitMasterEntry[] = DEFAULT_MASTER_UNITS
+): UnitMasterEntry[] {
+  const target = division.toLowerCase();
+  return masterUnits.filter((entry) => {
+    if (!entry.active) return false;
+    const div = (entry.division ?? '').trim().toLowerCase();
+    if (div === target) return true;
+    if (target === 'ancillary' && (entry.divisionCode ?? '').toUpperCase() === 'ANCL') return true;
+    return false;
+  });
+}
+
+/**
+ * Groups active Master Units by MHKN's 5 official divisions for Unit Wewenang & dropdown optgroups.
+ */
+export function groupMasterUnitsByDivision(
+  masterUnits: UnitMasterEntry[] = DEFAULT_MASTER_UNITS
+): Array<{ division: string; units: UnitMasterEntry[] }> {
+  const order = ['Medical', 'Ancillary', 'Nursing', 'Komite', 'Management'] as const;
+  const grouped: Array<{ division: string; units: UnitMasterEntry[] }> = [];
+  const usedIds = new Set<string>();
+
+  for (const div of order) {
+    const units = masterUnits.filter((u) => {
+      if (!u.active) return false;
+      const d = (u.division ?? '').trim().toLowerCase();
+      if (d === div.toLowerCase()) return true;
+      if (div === 'Ancillary' && (u.divisionCode ?? '').toUpperCase() === 'ANCL') return true;
+      return false;
+    });
+    units.forEach((u) => usedIds.add(u.id));
+    if (units.length > 0) {
+      grouped.push({ division: div, units });
+    }
+  }
+
+  const remaining = masterUnits.filter((u) => u.active && !usedIds.has(u.id));
+  if (remaining.length > 0) {
+    grouped.push({ division: 'Lainnya', units: remaining });
+  }
+  return grouped;
+}
+
+/**
  * Mengembalikan seluruh unit aktif dari master data + unit lama yang masih melekat
- * pada dokumen eksisting (tanpa menghapus atau memindahkan data lama).
+ * pada dokumen eksisting (tanpa menghapus atau memindahkan data lama, dan tanpa duplikasi alias).
  */
 export function getAllAvailableUnits(
   masterUnits: UnitMasterEntry[] = DEFAULT_MASTER_UNITS,
   documents: Pick<HospitalDocument, 'unit'>[] = []
 ): string[] {
-  const seen = new Set<string>();
-  const ordered: string[] = [];
-
-  for (const entry of masterUnits) {
-    if (!entry.active) continue;
-    const clean = entry.name.trim();
-    if (clean && !seen.has(clean)) {
-      seen.add(clean);
-      ordered.push(clean);
-    }
-  }
+  const ordered = getActiveMasterUnitNames(masterUnits);
+  const seenLower = new Set(ordered.map((u) => u.toLowerCase()));
 
   for (const doc of documents) {
     const clean = (doc.unit ?? '').trim();
-    if (clean && !seen.has(clean)) {
-      seen.add(clean);
+    if (!clean) continue;
+    // Skip if already represented by an active canonical unit or alias
+    const alreadyCovered = ordered.some((existing) =>
+      areUnitsEquivalent(existing, clean, masterUnits)
+    );
+    if (!alreadyCovered && !seenLower.has(clean.toLowerCase())) {
+      seenLower.add(clean.toLowerCase());
       ordered.push(clean);
     }
   }

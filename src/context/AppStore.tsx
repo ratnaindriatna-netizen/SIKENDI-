@@ -6,11 +6,14 @@ import {
   listFirestoreAccounts,
   listFirestoreDocuments,
   listFirestoreUnits,
+  loadFirestoreNotificationSettings,
   resolveFirebasePortalIdentity,
   sanitizeFirestoreId,
   saveFirestoreAccount,
   saveFirestoreDocumentMetadata,
+  saveFirestoreDocumentReview,
   saveFirestoreNotification,
+  saveFirestoreNotificationSettings,
   saveFirestoreNumberingRequest,
   saveFirestoreUnit,
   signInWithFirebaseGoogle,
@@ -25,6 +28,9 @@ import type {
   DocumentAuditEntry,
   DocumentCategory,
   DocumentFileRevision,
+  DocumentReviewOutcome,
+  DocumentReviewRecord,
+  DocumentSocializationRecord,
   DocumentSubTab,
   EmailReminderLog,
   HospitalDocument,
@@ -34,6 +40,7 @@ import type {
   MainModule,
   ManualSignatureStatus,
   ManualSignerKey,
+  NotificationSettings,
   NotificationSeverity,
   NumberingRequest,
   NumberingRequestCategory,
@@ -76,6 +83,7 @@ import {
   applyEvaluationDecision,
   areAllManualSignaturesVerified,
   buildTitleSyncedFileName,
+  calculateThreeYearExpiryDate,
   canAccessModule,
   canApproveForUnit,
   canApproveKadep,
@@ -93,6 +101,8 @@ import {
   canViewDocument,
   categoryRequiresDocNumber,
   categoryRequiresPreNumbering,
+  isAnnualCycleCategory,
+  resolveDocumentYear,
   createDefaultManualSignatures,
   diffRevisionHistoryChanges,
   extractSequenceFromDocNumber,
@@ -192,11 +202,13 @@ interface PersistedState {
   pokjaFiles: PokjaFileRecord[];
   umands: UmandRecord[];
   accreditation: AccreditationItem[];
+  notificationSettings: NotificationSettings;
   trainings: QrTraining[];
   reminders: EmailReminderLog[];
   auditLogs: DocumentAuditEntry[];
   syncConfig: SyncConfig;
   syncLogs: SyncLogEntry[];
+  notificationSettings: NotificationSettings;
   workflowNotifications: WorkflowEventNotification[];
   dismissedNotificationIds: string[];
   readNotificationIds: string[];
@@ -552,6 +564,52 @@ interface AppStoreValue {
   runPeriodicEvaluation: (docId: string, decision: 'revision' | 'obsolete', reason: string) => void;
   markAnnualReviewVerified: (docId: string, note: string) => void;
 
+  updateNotificationSettings: (patch: Partial<NotificationSettings>) => { ok: boolean; error?: string };
+  uploadLegacyMasterPdf: (docId: string, file: File) => Promise<{ ok: boolean; error?: string }>;
+  updateMasterDocumentMeta: (
+    docId: string,
+    patch: {
+      effectiveDate?: string;
+      title?: string;
+      unit?: HospitalUnit;
+      category?: DocumentCategory;
+      version?: string;
+      description?: string;
+      documentYear?: number;
+    }
+  ) => { ok: boolean; error?: string };
+  submitDocumentReview: (payload: {
+    docId: string;
+    reviewDate: string;
+    matchesCurrentCondition: boolean;
+    matchesLatestRegulation: boolean;
+    outcome: DocumentReviewOutcome;
+    notes: string;
+    recommendation: string;
+    reviewerName: string;
+    reviewerTitle: string;
+    formFile: File;
+    revisionFile?: File | null;
+  }) => Promise<{ ok: boolean; record?: DocumentReviewRecord; error?: string }>;
+  requestDocumentSocialization: (docId: string) => { ok: boolean; error?: string };
+  submitDocumentSocialization: (
+    docId: string,
+    payload: {
+      socializationDate: string;
+      method: string;
+      targetAudience: string;
+      materialSummary: string;
+      notes: string;
+      participantCount?: number;
+      location?: string;
+      evidenceFile?: File | null;
+    }
+  ) => Promise<{ ok: boolean; error?: string }>;
+  updateSocializationByQr: (
+    docId: string,
+    patch: Partial<DocumentSocializationRecord>
+  ) => { ok: boolean; error?: string };
+
   createUmand: (
     input: Omit<UmandRecord, 'id' | 'submittedBy' | 'createdAt'> & {
       notulenPdfDataUrl?: string;
@@ -639,6 +697,7 @@ interface AppStoreValue {
       title: string;
       unit: HospitalUnit;
       managedUnits?: HospitalUnit[];
+      active?: boolean;
     }
   ) => Promise<{ ok: boolean; error?: string }>;
   resetUserPassword: (
@@ -810,6 +869,12 @@ function loadInitialState(): PersistedState {
           auditLogs: Array.isArray(parsed.auditLogs) ? parsed.auditLogs : createSeedAuditLogs(),
           syncConfig: parsed.syncConfig ?? DEFAULT_SYNC_CONFIG,
           syncLogs: Array.isArray(parsed.syncLogs) ? parsed.syncLogs : [],
+          notificationSettings:
+            parsed.notificationSettings &&
+            typeof parsed.notificationSettings.nearExpiryDays === 'number' &&
+            parsed.notificationSettings.nearExpiryDays >= 7
+              ? parsed.notificationSettings
+              : { nearExpiryDays: 90 },
           workflowNotifications: Array.isArray(parsed.workflowNotifications)
             ? parsed.workflowNotifications
             : [],
@@ -851,6 +916,7 @@ function loadInitialState(): PersistedState {
     auditLogs: createSeedAuditLogs(),
     syncConfig: DEFAULT_SYNC_CONFIG,
     syncLogs: [],
+    notificationSettings: { nearExpiryDays: 90 },
     workflowNotifications: [],
     dismissedNotificationIds: [],
     readNotificationIds: [],
@@ -940,7 +1006,7 @@ function makeWorkflowEvent(params: {
   description: string;
   noteSummary?: string;
   severity: NotificationSeverity;
-  targetAction: 'document_detail' | 'approval_queue' | 'numbering_requests';
+  targetAction: 'document_detail' | 'approval_queue' | 'numbering_requests' | 'review_dokumen' | 'socialization';
   timestamp?: string;
   recipientRoles?: UserRole[];
   recipientUserIds?: string[];
@@ -4817,7 +4883,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                   note.trim() ||
                   (targetPolicy.requiresSignedScan
                     ? `Dokumen lolos Review QR. Silakan cetak untuk ${targetPolicy.signatureSummary}, lalu unggah hasil scan PDF bertanda tangan.`
-                    : 'Dokumen lolos Review QR tanpa memerlukan tanda tangan manual. Siap dilakukan pemberian CC/UNCC, pencatatan UMAN, dan rilis resmi.'),
+                    : 'Dokumen lolos Review QR tanpa memerlukan tanda tangan manual. Siap dilakukan pemberian CC, pencatatan UMAN, dan rilis resmi.'),
                 reviewFeedback: undefined,
                 reviewerDraftNote: undefined,
                 reviewerDraftSavedAt: undefined,
@@ -5336,7 +5402,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const applyControlCopyStamp: AppStoreValue['applyControlCopyStamp'] = useCallback(
     async (docId, payload) => {
       if (!currentUser || !canManageCopyStamps(currentUser)) {
-        return { ok: false, error: 'Hanya Admin QR yang berwenang menjalankan proses pemberian CC / UNCC.' };
+        return { ok: false, error: 'Hanya Admin QR yang berwenang menjalankan proses pemberian CC (Controlled Copy).' };
       }
 
       const target = state.documents.find((d) => d.id === docId);
@@ -5344,8 +5410,8 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
       const policy = getDocumentWorkflowPolicy(target.category);
       if (!policy.requiresControlCopy) {
-        const error = `Kategori ${policy.displayLabel} tidak menggunakan tahap Pemberian Copy (CC / UNCC) dan dapat langsung dirilis setelah tanda tangan terverifikasi.`;
-        addToast({ type: 'info', title: 'CC / UNCC Tidak Berlaku', description: error });
+        const error = `Kategori ${policy.displayLabel} tidak menggunakan tahap Pemberian Copy (CC) dan dapat langsung dirilis setelah tanda tangan terverifikasi.`;
+        addToast({ type: 'info', title: 'CC Tidak Berlaku', description: error });
         return { ok: false, error };
       }
       const isAlreadyReleased = target.stage === 'evaluation';
@@ -5362,27 +5428,25 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         if (policy.requiresSignedScan) {
           if (!hasSignedPdf) {
             const error =
-              'Proses pemberian CC / UNCC baru dapat dijalankan setelah Scan PDF bertanda tangan manual diunggah.';
+              'Proses pemberian CC baru dapat dijalankan setelah Scan PDF bertanda tangan manual diunggah.';
             addToast({ type: 'warning', title: 'Berkas Pengesahan Belum Lengkap', description: error });
             return { ok: false, error };
           }
           if (!areAllManualSignaturesVerified(target.manualSignatures, target.category)) {
             const error =
               policy.requiredSigners.length === 1
-                ? 'Verifikasi tanda tangan manual DIREKTUR RS menjadi "Sudah Ditandatangani" terlebih dahulu sebelum memasang CC / UNCC.'
-                : 'Verifikasi ketiga tanda tangan manual (KANIT, KADEPT/KADIV, DIREKTUR) menjadi "Sudah Ditandatangani" terlebih dahulu sebelum memasang CC / UNCC.';
+                ? 'Verifikasi tanda tangan manual DIREKTUR RS menjadi "Sudah Ditandatangani" terlebih dahulu sebelum memasang CC.'
+                : 'Verifikasi ketiga tanda tangan manual (KANIT, KADEPT/KADIV, DIREKTUR) menjadi "Sudah Ditandatangani" terlebih dahulu sebelum memasang CC.';
             addToast({ type: 'warning', title: 'Pengesahan Belum Lengkap', description: error });
             return { ok: false, error };
           }
         }
       }
 
-      const copyType: CopyStampType = payload.copyType === 'uncc' ? 'uncc' : 'cc';
-      const copyLabel = copyType === 'uncc' ? 'UNCC (Uncontrolled Copy)' : 'CC (Controlled Copy)';
-      const selectedAsset =
-        copyType === 'uncc'
-          ? officialUcAsset ?? (await loadOfficialUcAsset())
-          : officialCcAsset ?? (await loadOfficialCcAsset());
+      // UNCC dihapus dari workflow; seluruh stempel menggunakan CC (Controlled Copy) resmi
+      const copyType: CopyStampType = 'cc';
+      const copyLabel = 'CC (Controlled Copy)';
+      const selectedAsset = officialCcAsset ?? (await loadOfficialCcAsset());
 
       if (!selectedAsset) {
         const error = `Gambar referensi resmi ${copyLabel} belum tersedia.`;
@@ -5538,7 +5602,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         });
         return { ok: true };
       } catch (err) {
-        const error = err instanceof Error ? err.message : 'Gagal memproses stempel CC / UNCC pada berkas.';
+        const error = err instanceof Error ? err.message : 'Gagal memproses stempel CC pada berkas.';
         addToast({ type: 'error', title: 'Gagal Proses Copy', description: error });
         return { ok: false, error };
       }
@@ -5583,7 +5647,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const nowLabel = currentUtcTimestamp();
       const policy = getDocumentWorkflowPolicy(target.category);
       const ccList = payload.ccUnits.length > 0 ? payload.ccUnits : target.ccUnits;
-      const copyLabel = target.copyStampType === 'uncc' ? 'UNCC' : 'CC';
+      const copyLabel = 'CC';
 
       const releaseSummaryParts = ['verifikasi tanda tangan sesuai kategori'];
       if (policy.requiresControlCopy) {
@@ -5995,11 +6059,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         picEmail: restInput.picEmail ?? currentUser?.email,
         ccStatusSnapshot:
           restInput.ccStatusSnapshot ??
-          (linkedDoc?.ccCompleted
-            ? linkedDoc.copyStampType === 'uncc'
-              ? 'UNCC Selesai'
-              : 'CC Selesai'
-            : 'Belum CC'),
+          (linkedDoc?.ccCompleted ? 'CC Selesai' : 'Belum CC'),
         socializationStatusSnapshot: 'Tercatat di Portal UMAN',
         id: newId,
         submittedBy: actorName,
@@ -6164,11 +6224,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         paketPdfVaultKey,
         evidenceFiles,
         picEmail: currentUser.email,
-        ccStatusSnapshot: target.ccCompleted
-          ? target.copyStampType === 'uncc'
-            ? 'UNCC Selesai'
-            : 'CC Selesai'
-          : 'Menunggu CC',
+        ccStatusSnapshot: target.ccCompleted ? 'CC Selesai' : 'Menunggu CC',
         socializationStatusSnapshot: 'Tercatat di Portal UMAN',
         undanganFile: isPaketMode
           ? bundleName
@@ -6702,10 +6758,10 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           title: input.title.trim(),
           unit: input.unit,
           managedUnits:
-            input.role === 'kadep' || input.role === 'kadiv'
-              ? input.managedUnits && input.managedUnits.length > 0
-                ? input.managedUnits
-                : [input.unit]
+            Array.isArray(input.managedUnits) && input.managedUnits.length > 0
+              ? input.managedUnits
+              : input.role === 'kadep' || input.role === 'kadiv'
+              ? [input.unit]
               : undefined,
           active: true,
           createdAt: currentWibToday(),
@@ -6857,11 +6913,12 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           title: patch.title.trim(),
           unit: patch.unit,
           managedUnits:
-            patch.role === 'kadep' || patch.role === 'kadiv'
-              ? patch.managedUnits && patch.managedUnits.length > 0
-                ? patch.managedUnits
-                : [patch.unit]
+            Array.isArray(patch.managedUnits) && patch.managedUnits.length > 0
+              ? patch.managedUnits
+              : patch.role === 'kadep' || patch.role === 'kadiv'
+              ? [patch.unit]
               : undefined,
+          active: typeof patch.active === 'boolean' ? patch.active : target.active,
         };
         try {
           await saveFirestoreAccount(updatedUser);
@@ -6907,11 +6964,12 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             title: patch.title.trim(),
             unit: patch.unit,
             managedUnits:
-              patch.role === 'kadep' || patch.role === 'kadiv'
-                ? patch.managedUnits && patch.managedUnits.length > 0
-                  ? patch.managedUnits
-                  : [patch.unit]
+              Array.isArray(patch.managedUnits) && patch.managedUnits.length > 0
+                ? patch.managedUnits
+                : patch.role === 'kadep' || patch.role === 'kadiv'
+                ? [patch.unit]
                 : undefined,
+            active: typeof patch.active === 'boolean' ? patch.active : prevTarget?.active ?? true,
           }),
         });
         const data = (await res.json().catch(() => null)) as {
@@ -7876,19 +7934,34 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         return { ok: false, error: `Nama unit "${cleanName}" sudah digunakan.` };
       }
       const existingUnit = state.masterUnits.find((u) => u.id === unitId);
+      const nextAliases = Array.from(
+        new Set([
+          ...(existingUnit?.aliases ?? []),
+          ...(existingUnit && existingUnit.name.toLowerCase() !== cleanName.toLowerCase()
+            ? [existingUnit.name]
+            : []),
+        ])
+      );
       const updatedUnit: UnitMasterEntry | null = existingUnit
         ? {
             ...existingUnit,
             name: cleanName,
             code: cleanCode,
-            division: patch.division?.trim() || undefined,
+            division: patch.division?.trim() || existingUnit.division,
+            aliases: nextAliases.length > 0 ? nextAliases : undefined,
           }
         : null;
       setState((prev) => ({
         ...prev,
         masterUnits: prev.masterUnits.map((u) =>
           u.id === unitId
-            ? { ...u, name: cleanName, code: cleanCode, division: patch.division?.trim() || undefined }
+            ? {
+                ...u,
+                name: cleanName,
+                code: cleanCode,
+                division: patch.division?.trim() || u.division,
+                aliases: nextAliases.length > 0 ? nextAliases : u.aliases,
+              }
             : u
         ),
       }));
@@ -7898,7 +7971,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       addToast({
         type: 'success',
         title: 'Master Unit Diperbarui',
-        description: `Data unit ${cleanName} (${cleanCode}) telah disimpan.`,
+        description: `Data unit ${cleanName} (${cleanCode}) telah disimpan tanpa memutus dokumen lama.`,
       });
       return { ok: true };
     },
@@ -7933,6 +8006,631 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     [currentUser, state.masterUnits, addToast]
   );
 
+  // -------------------------------------------------------------------------
+  // Master Data PDF Upload, Effective Date +3yr Recalc, Review Dokumen,
+  // Notification Settings, & Tahap Sosialisasi Final Workflow
+  // -------------------------------------------------------------------------
+
+  const updateNotificationSettings: AppStoreValue['updateNotificationSettings'] = useCallback(
+    (patch) => {
+      if (!currentUser || currentUser.role !== 'admin_qr') {
+        return { ok: false, error: 'Hanya Admin QR yang berwenang mengubah pengaturan notifikasi.' };
+      }
+      const days = Math.max(7, Math.min(365, Math.round(Number(patch.nearExpiryDays ?? state.notificationSettings.nearExpiryDays ?? 90))));
+      const nowLabel = currentUtcTimestamp();
+      const nextSettings: NotificationSettings = {
+        nearExpiryDays: days,
+        updatedBy: currentUser.name,
+        updatedAt: nowLabel,
+      };
+      const auditEntry = makeAuditEntry({
+        doc: { id: 'settings:notifications', docNumber: 'SETTINGS', title: 'Pengaturan Notifikasi Expired', unit: 'QR' },
+        actor: currentUser,
+        action: 'edit',
+        timestamp: nowLabel,
+        previousStatus: `${state.notificationSettings.nearExpiryDays} hari`,
+        newStatus: `${days} hari`,
+        details: `${currentUser.name} mengubah periode notifikasi Mendekati Expired menjadi H-${days} hari pada ${formatWibDateTime(nowLabel)}.`,
+      });
+      setState((prev) => ({
+        ...prev,
+        notificationSettings: nextSettings,
+        auditLogs: [auditEntry, ...prev.auditLogs].slice(0, 300),
+      }));
+      if (auth.currentUser) {
+        void saveFirestoreNotificationSettings(nextSettings).catch(() => {});
+      }
+      addToast({
+        type: 'success',
+        title: 'Pengaturan Notifikasi Disimpan',
+        description: `Periode peringatan Mendekati Expired kini H-${days} hari sebelum Tanggal Expired.`,
+      });
+      return { ok: true };
+    },
+    [currentUser, state.notificationSettings, addToast]
+  );
+
+  const uploadLegacyMasterPdf: AppStoreValue['uploadLegacyMasterPdf'] = useCallback(
+    async (docId, file) => {
+      if (!currentUser || currentUser.role !== 'admin_qr') {
+        return { ok: false, error: 'Hanya Admin QR yang berwenang mengunggah PDF Dokumen Lama Master Data.' };
+      }
+      const target = state.documents.find((d) => d.id === docId);
+      if (!target) return { ok: false, error: 'Dokumen Master Data tidak ditemukan.' };
+      if (!file.name.toLowerCase().endsWith('.pdf')) {
+        return { ok: false, error: 'File dokumen lama harus berformat PDF (.pdf).' };
+      }
+      try {
+        const dataUrl = await blobToBase64DataUrl(file);
+        const vaultKey = buildDocFileVaultKey(docId, 'draft_pdf');
+        await putVaultFile(vaultKey, file.name, dataUrl, file.type || 'application/pdf');
+        const nowLabel = currentUtcTimestamp();
+        const updatedDoc: HospitalDocument = {
+          ...target,
+          hasUploadedPdf: true,
+          legacyPdfVaultKey: vaultKey,
+          legacyPdfUploadedAt: nowLabel,
+          legacyPdfUploadedBy: currentUser.name,
+          pdfFileName: file.name,
+          uploadedPdfName: file.name,
+          pdfSyncVersion: (target.pdfSyncVersion ?? 0) + 1,
+          history: [
+            ...target.history,
+            {
+              stage: target.stage,
+              actorName: currentUser.name,
+              actorRole: currentUser.title,
+              timestamp: nowLabel,
+              note: `Admin QR mengunggah PDF Dokumen Lama (${file.name}) langsung ke data Master tanpa mengubah nomor, judul, unit, tanggal efektif, maupun versi.`,
+            },
+          ],
+        };
+        const auditEntry = makeAuditEntry({
+          doc: target,
+          actor: currentUser,
+          action: 'edit',
+          timestamp: nowLabel,
+          previousStatus: target.hasUploadedPdf ? 'PDF Tersedia' : 'Belum Upload PDF',
+          newStatus: 'PDF Tersedia',
+          details: `${currentUser.name} mengunggah PDF dokumen lama "${file.name}" ke dokumen Master ${target.docNumber || target.title} (${target.unit}) pada ${formatWibDateTime(nowLabel)}.`,
+        });
+        setState((prev) => ({
+          ...prev,
+          documents: prev.documents.map((d) => (d.id === docId ? updatedDoc : d)),
+          auditLogs: [auditEntry, ...prev.auditLogs].slice(0, 300),
+        }));
+        if (auth.currentUser) {
+          void saveFirestoreDocumentMetadata(updatedDoc, true).catch(() => {});
+        }
+        addToast({
+          type: 'success',
+          title: 'PDF Dokumen Lama Tersimpan',
+          description: `${file.name} berhasil dihubungkan ke "${target.title}".`,
+        });
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : 'Gagal membaca file PDF.' };
+      }
+    },
+    [currentUser, state.documents, addToast]
+  );
+
+  const updateMasterDocumentMeta: AppStoreValue['updateMasterDocumentMeta'] = useCallback(
+    (docId, patch) => {
+      if (!currentUser || currentUser.role !== 'admin_qr') {
+        return { ok: false, error: 'Hanya Admin QR yang berwenang memperbarui metadata Master Data Dokumen.' };
+      }
+      const target = state.documents.find((d) => d.id === docId);
+      if (!target) return { ok: false, error: 'Dokumen tidak ditemukan.' };
+      const nowLabel = currentUtcTimestamp();
+      const nextCategory = patch.category ?? target.category;
+      const isAnnual = isAnnualCycleCategory(nextCategory);
+      const nextEffective = patch.effectiveDate !== undefined ? patch.effectiveDate.trim() : target.effectiveDate;
+      const nextExpiry = isAnnual
+        ? ''
+        : nextEffective
+        ? calculateThreeYearExpiryDate(nextEffective)
+        : '';
+      const nextDocYear =
+        patch.documentYear !== undefined
+          ? patch.documentYear
+          : nextEffective
+          ? Number(nextEffective.slice(0, 4)) || target.documentYear
+          : target.documentYear;
+
+      const effectiveChanged = patch.effectiveDate !== undefined && nextEffective !== target.effectiveDate;
+      const nextEffHistory = effectiveChanged
+        ? [
+            ...(target.effectiveDateHistory ?? []),
+            {
+              previousEffectiveDate: target.effectiveDate || '-',
+              newEffectiveDate: nextEffective || '-',
+              previousExpiryDate: target.expiryDate || '-',
+              newExpiryDate: nextExpiry || '-',
+              changedAt: nowLabel,
+              changedBy: currentUser.name,
+              reason: 'Pembaruan Tanggal Efektif Master Data oleh Admin QR',
+            },
+          ]
+        : target.effectiveDateHistory;
+
+      const updatedDoc: HospitalDocument = {
+        ...target,
+        title: patch.title !== undefined ? patch.title.trim() || target.title : target.title,
+        unit: patch.unit ?? target.unit,
+        category: nextCategory,
+        version: patch.version !== undefined ? patch.version.trim() || target.version : target.version,
+        description: patch.description !== undefined ? patch.description.trim() : target.description,
+        effectiveDate: nextEffective,
+        expiryDate: nextExpiry,
+        documentYear: nextDocYear,
+        effectiveDateHistory: nextEffHistory,
+        history: [
+          ...target.history,
+          {
+            stage: target.stage,
+            actorName: currentUser.name,
+            actorRole: currentUser.title,
+            timestamp: nowLabel,
+            note: effectiveChanged
+              ? `Admin QR memperbarui Tanggal Efektif (${target.effectiveDate || 'kosong'} → ${nextEffective || 'kosong'}). Tanggal Expired otomatis dihitung ulang menjadi ${nextExpiry || 'tidak berlaku (siklus tahunan)'}.`
+              : `Admin QR memperbarui metadata Master Data dokumen.`,
+          },
+        ],
+      };
+
+      const auditEntry = makeAuditEntry({
+        doc: updatedDoc,
+        actor: currentUser,
+        action: 'edit',
+        timestamp: nowLabel,
+        previousStatus: `Efektif: ${target.effectiveDate || '-'} | Expired: ${target.expiryDate || '-'}`,
+        newStatus: `Efektif: ${updatedDoc.effectiveDate || '-'} | Expired: ${updatedDoc.expiryDate || '-'}`,
+        details: `${currentUser.name} memperbarui metadata Master Data "${updatedDoc.title}" (Efektif: ${updatedDoc.effectiveDate || '-'}, Expired: ${updatedDoc.expiryDate || '-'}) pada ${formatWibDateTime(nowLabel)}.`,
+      });
+
+      setState((prev) => ({
+        ...prev,
+        documents: prev.documents.map((d) => (d.id === docId ? updatedDoc : d)),
+        auditLogs: [auditEntry, ...prev.auditLogs].slice(0, 300),
+      }));
+
+      if (auth.currentUser) {
+        void saveFirestoreDocumentMetadata(updatedDoc, true).catch(() => {});
+      }
+
+      addToast({
+        type: 'success',
+        title: 'Data Master Dokumen Diperbarui',
+        description: nextExpiry
+          ? `Tanggal Expired otomatis diperbarui menjadi ${nextExpiry} (Tanggal Efektif + 3 Tahun).`
+          : `Perubahan metadata "${updatedDoc.title}" telah disimpan.`,
+      });
+      return { ok: true };
+    },
+    [currentUser, state.documents, addToast]
+  );
+
+  const submitDocumentReview: AppStoreValue['submitDocumentReview'] = useCallback(
+    async (payload) => {
+      if (guardDirekturMutation()) {
+        return { ok: false, error: DIREKTUR_READONLY_MESSAGE };
+      }
+      if (!currentUser) return { ok: false, error: 'Anda harus masuk terlebih dahulu.' };
+      const target = state.documents.find((d) => d.id === payload.docId);
+      if (!target) return { ok: false, error: 'Dokumen tidak ditemukan.' };
+      if (!payload.reviewDate.trim() || !payload.notes.trim() || !payload.recommendation.trim() || !payload.reviewerName.trim() || !payload.reviewerTitle.trim()) {
+        return { ok: false, error: 'Seluruh field Formulir Review Dokumen wajib diisi lengkap.' };
+      }
+      if (!payload.formFile) {
+        return { ok: false, error: 'Upload Formulir Review Dokumen yang telah diisi (PDF/DOCX) bersifat wajib.' };
+      }
+      const needsRevision = payload.outcome === 'perlu_revisi' || payload.outcome === 'perlu_pembaruan';
+      if (needsRevision && !payload.revisionFile) {
+        return { ok: false, error: 'Dokumen revisi wajib diunggah apabila hasil review menyatakan Memerlukan Revisi atau Memerlukan Pembaruan.' };
+      }
+
+      try {
+        const nowLabel = currentUtcTimestamp();
+        const reviewId = `rev-${target.id}-${Date.now()}`;
+        const formVaultKey = `doc_review_form:${reviewId}`;
+        const formDataUrl = await blobToBase64DataUrl(payload.formFile);
+        await putVaultFile(formVaultKey, payload.formFile.name, formDataUrl, payload.formFile.type || 'application/pdf');
+
+        let revisionVaultKey: string | undefined;
+        let revisionFileName: string | undefined;
+        if (payload.revisionFile) {
+          revisionVaultKey = `doc_review_rev:${reviewId}`;
+          revisionFileName = payload.revisionFile.name;
+          const revDataUrl = await blobToBase64DataUrl(payload.revisionFile);
+          await putVaultFile(revisionVaultKey, payload.revisionFile.name, revDataUrl, payload.revisionFile.type || 'application/octet-stream');
+        }
+
+        const reviewYear = Number(payload.reviewDate.slice(0, 4)) || new Date().getFullYear();
+        const reviewRecord: DocumentReviewRecord = {
+          id: reviewId,
+          docId: target.id,
+          reviewYear,
+          reviewDate: payload.reviewDate,
+          reviewerName: payload.reviewerName.trim(),
+          reviewerTitle: payload.reviewerTitle.trim(),
+          reviewerRole: currentUser.role,
+          matchesCurrentCondition: payload.matchesCurrentCondition,
+          matchesLatestRegulation: payload.matchesLatestRegulation,
+          outcome: payload.outcome,
+          notes: payload.notes.trim(),
+          recommendation: payload.recommendation.trim(),
+          formFileName: payload.formFile.name,
+          formVaultKey,
+          revisionFileName,
+          revisionVaultKey,
+          submittedAt: nowLabel,
+          submittedByUserId: currentUser.id,
+        };
+
+        const outcomeLabel =
+          payload.outcome === 'tidak_perlu_perubahan'
+            ? 'Tidak Memerlukan Perubahan'
+            : payload.outcome === 'perlu_revisi'
+            ? 'Memerlukan Revisi'
+            : 'Memerlukan Pembaruan';
+
+        // IMPORTANT:
+        // - If "Tidak Memerlukan Perubahan": preserve effectiveDate & expiryDate, store annual review history without erasing previous years.
+        // - If "Memerlukan Revisi" or "Memerlukan Pembaruan": move document cleanly into existing revision workflow without duplicating document.
+        const updatedDoc: HospitalDocument = {
+          ...target,
+          lastReviewedAt: payload.reviewDate,
+          reviewHistory: [reviewRecord, ...(target.reviewHistory ?? [])],
+          ...(needsRevision
+            ? {
+                stage: 'draft' as LifecycleStage,
+                workflowSubStatus: 'perlu_revisi' as WorkflowSubStatus,
+                wordFileName:
+                  revisionFileName && /\.(doc|docx)$/i.test(revisionFileName)
+                    ? revisionFileName
+                    : target.wordFileName,
+                pdfFileName:
+                  revisionFileName && /\.pdf$/i.test(revisionFileName)
+                    ? revisionFileName
+                    : target.pdfFileName,
+                reviewFeedback: {
+                  reviewerName: payload.reviewerName.trim(),
+                  reviewerRole: payload.reviewerTitle.trim(),
+                  date: nowLabel,
+                  note: `[Hasil Review Tahunan ${reviewYear} — ${outcomeLabel}] ${payload.notes.trim()} | Rekomendasi: ${payload.recommendation.trim()}`,
+                },
+              }
+            : {}),
+          history: [
+            ...target.history,
+            {
+              stage: needsRevision ? 'draft' : target.stage,
+              actorName: currentUser.name,
+              actorRole: currentUser.title,
+              timestamp: nowLabel,
+              note: needsRevision
+                ? `Review Tahunan ${reviewYear}: ${outcomeLabel}. Formulir (${payload.formFile.name}) & file revisi (${revisionFileName}) diunggah. Dokumen masuk ke alur revisi.`
+                : `Review Tahunan ${reviewYear}: ${outcomeLabel}. Formulir (${payload.formFile.name}) tersimpan. Tanggal Efektif (${target.effectiveDate || '-'}) & Tanggal Expired (${target.expiryDate || '-'}) tetap dipertahankan.`,
+            },
+          ],
+        };
+
+        const notif = makeWorkflowEvent({
+          eventType: 'review_submitted',
+          doc: updatedDoc,
+          actorName: currentUser.name,
+          actorId: currentUser.id,
+          badgeLabel: `Review ${reviewYear}`,
+          title: `Review Dokumen Disubmit (${outcomeLabel}): ${updatedDoc.title}`,
+          description: `${payload.reviewerName.trim()} (${updatedDoc.unit}) mengirimkan Formulir Review Dokumen (${payload.formFile.name}). Rekomendasi: ${payload.recommendation.trim()}`,
+          noteSummary: payload.notes.trim(),
+          severity: needsRevision ? 'warning' : 'info',
+          targetAction: 'review_dokumen',
+          timestamp: nowLabel,
+          recipientRoles: ['admin_qr'],
+        });
+
+        const auditEntry = makeAuditEntry({
+          doc: updatedDoc,
+          actor: currentUser,
+          action: 'review',
+          timestamp: nowLabel,
+          previousStatus: `Review Terakhir: ${target.lastReviewedAt || '-'}`,
+          newStatus: `Review ${reviewYear} · ${outcomeLabel}`,
+          details: `${currentUser.name} menyelesaikan Review Dokumen "${updatedDoc.title}" (${updatedDoc.unit}) dengan hasil "${outcomeLabel}" dan mengunggah formulir ${payload.formFile.name} pada ${formatWibDateTime(nowLabel)}.`,
+        });
+
+        setState((prev) => ({
+          ...prev,
+          documents: prev.documents.map((d) => (d.id === target.id ? updatedDoc : d)),
+          auditLogs: [auditEntry, ...prev.auditLogs].slice(0, 300),
+          workflowNotifications: [notif, ...prev.workflowNotifications].slice(0, 120),
+        }));
+
+        if (auth.currentUser) {
+          void saveFirestoreDocumentMetadata(updatedDoc, currentUser.role === 'admin_qr').catch(() => {});
+          void saveFirestoreDocumentReview(reviewRecord, {
+            docNumber: updatedDoc.docNumber,
+            docTitle: updatedDoc.title,
+            unit: updatedDoc.unit,
+          }).catch(() => {});
+        }
+
+        addToast({
+          type: 'success',
+          title: 'Hasil Review Dokumen Tersimpan',
+          description: needsRevision
+            ? `Dokumen masuk ke alur revisi dengan formulir & berkas revisi terlampir.`
+            : `Review tahun ${reviewYear} selesai tanpa perubahan. Tanggal efektif & expired tetap terjaga.`,
+        });
+        return { ok: true, record: reviewRecord };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : 'Gagal menyimpan hasil review dokumen.' };
+      }
+    },
+    [currentUser, state.documents, addToast, guardDirekturMutation]
+  );
+
+  const requestDocumentSocialization: AppStoreValue['requestDocumentSocialization'] = useCallback(
+    (docId) => {
+      if (!currentUser || currentUser.role !== 'admin_qr') {
+        return { ok: false, error: 'Hanya Admin QR yang berwenang mengirim Permintaan Sosialisasi Dokumen.' };
+      }
+      const target = state.documents.find((d) => d.id === docId);
+      if (!target) return { ok: false, error: 'Dokumen tidak ditemukan.' };
+      const nowLabel = currentUtcTimestamp();
+      const updatedDoc: HospitalDocument = {
+        ...target,
+        socializationStatus: 'menunggu_sosialisasi',
+        socializationRequestedAt: nowLabel,
+        socializationRequestedBy: currentUser.name,
+        history: [
+          ...target.history,
+          {
+            stage: target.stage,
+            actorName: currentUser.name,
+            actorRole: currentUser.title,
+            timestamp: nowLabel,
+            note: `Admin QR mengirim Permintaan Sosialisasi Dokumen ke Kanit Unit ${target.unit}. Status: MENUNGGU SOSIALISASI.`,
+          },
+        ],
+      };
+
+      const notif = makeWorkflowEvent({
+        eventType: 'socialization_requested',
+        doc: updatedDoc,
+        actorName: currentUser.name,
+        actorId: currentUser.id,
+        badgeLabel: 'DOKUMEN MEMERLUKAN SOSIALISASI',
+        title: `Dokumen Memerlukan Sosialisasi: ${updatedDoc.title}`,
+        description: `Admin QR meminta Unit ${updatedDoc.unit} melaksanakan sosialisasi dokumen ${updatedDoc.docNumber || updatedDoc.title} dan mengunggah bukti sosialisasi ke Portal UMAN.`,
+        severity: 'warning',
+        targetAction: 'socialization',
+        timestamp: nowLabel,
+        recipientRoles: ['kanit'],
+      });
+
+      const auditEntry = makeAuditEntry({
+        doc: updatedDoc,
+        actor: currentUser,
+        action: 'status_change',
+        timestamp: nowLabel,
+        previousStatus: target.socializationStatus || 'belum_disosialisasikan',
+        newStatus: 'menunggu_sosialisasi',
+        details: `${currentUser.name} mengirim Permintaan Sosialisasi Dokumen "${updatedDoc.title}" ke Unit ${updatedDoc.unit} pada ${formatWibDateTime(nowLabel)}.`,
+      });
+
+      setState((prev) => ({
+        ...prev,
+        documents: prev.documents.map((d) => (d.id === docId ? updatedDoc : d)),
+        auditLogs: [auditEntry, ...prev.auditLogs].slice(0, 300),
+        workflowNotifications: [notif, ...prev.workflowNotifications].slice(0, 120),
+      }));
+
+      if (auth.currentUser) {
+        void saveFirestoreDocumentMetadata(updatedDoc, true).catch(() => {});
+      }
+
+      addToast({
+        type: 'success',
+        title: 'Permintaan Sosialisasi Terkirim',
+        description: `Notifikasi "DOKUMEN MEMERLUKAN SOSIALISASI" telah dikirim ke Kanit Unit ${target.unit}.`,
+      });
+      return { ok: true };
+    },
+    [currentUser, state.documents, addToast]
+  );
+
+  const submitDocumentSocialization: AppStoreValue['submitDocumentSocialization'] = useCallback(
+    async (docId, payload) => {
+      if (guardDirekturMutation()) return { ok: false, error: DIREKTUR_READONLY_MESSAGE };
+      if (!currentUser) return { ok: false, error: 'Anda harus masuk terlebih dahulu.' };
+      const target = state.documents.find((d) => d.id === docId);
+      if (!target) return { ok: false, error: 'Dokumen tidak ditemukan.' };
+      if (
+        !payload.socializationDate.trim() ||
+        !payload.method.trim() ||
+        !payload.targetAudience.trim() ||
+        !payload.materialSummary.trim()
+      ) {
+        return { ok: false, error: 'Tanggal, Metode, Sasaran, dan Ringkasan Materi Sosialisasi wajib diisi.' };
+      }
+
+      try {
+        const nowLabel = currentUtcTimestamp();
+        const umandId = target.linkedUmandId || `umand-soc-${target.id}-${Date.now()}`;
+        let evidenceFileName = target.socializationRecord?.evidenceFileName;
+        let evidenceVaultKey = target.socializationRecord?.evidenceVaultKey;
+
+        if (payload.evidenceFile) {
+          evidenceFileName = payload.evidenceFile.name;
+          evidenceVaultKey = buildUmandPaketVaultKey(umandId);
+          const dataUrl = await blobToBase64DataUrl(payload.evidenceFile);
+          await putVaultFile(evidenceVaultKey, payload.evidenceFile.name, dataUrl, payload.evidenceFile.type || 'application/pdf');
+        }
+
+        const newUmand: UmandRecord = {
+          id: umandId,
+          eventTitle: `Sosialisasi ${target.category}: ${target.title}`,
+          unit: target.unit,
+          eventDate: payload.socializationDate,
+          location: payload.location?.trim() || `${payload.method.trim()} · Unit ${target.unit}`,
+          participantCount: Math.max(1, Number(payload.participantCount || 10)),
+          undanganFile: evidenceFileName || `Undangan_Sosialisasi_${target.unit}.pdf`,
+          materiFile: target.pdfFileName || target.wordFileName || `${target.title}.pdf`,
+          absensiFile: evidenceFileName || `Absensi_Sosialisasi_${target.unit}.pdf`,
+          notulenSummary: `[Metode: ${payload.method.trim()} | Sasaran: ${payload.targetAudience.trim()}] ${payload.materialSummary.trim()}${payload.notes.trim() ? ` | Catatan: ${payload.notes.trim()}` : ''}`,
+          dokumentasiFile: evidenceFileName || '-',
+          uploadedBundleFile: evidenceFileName,
+          paketPdfVaultKey: evidenceVaultKey,
+          inputMode: evidenceFileName ? 'upload' : 'input',
+          sourceModule: 'document_release',
+          linkedDocId: target.id,
+          linkedDocNumber: target.docNumber,
+          linkedDocTitle: target.title,
+          submittedBy: currentUser.name,
+          createdAt: nowLabel,
+        };
+
+        const socRecord: DocumentSocializationRecord = {
+          socializationDate: payload.socializationDate,
+          method: payload.method.trim(),
+          targetAudience: payload.targetAudience.trim(),
+          materialSummary: payload.materialSummary.trim(),
+          notes: payload.notes.trim(),
+          evidenceFileName,
+          evidenceVaultKey,
+          submittedBy: currentUser.name,
+          submittedByUserId: currentUser.id,
+          submittedAt: nowLabel,
+          linkedUmandId: umandId,
+        };
+
+        const updatedDoc: HospitalDocument = {
+          ...target,
+          socialized: true,
+          socializedAt: payload.socializationDate,
+          socializedBy: currentUser.name,
+          linkedUmandId: umandId,
+          socializationStatus: 'sosialisasi_selesai',
+          socializationRecord: socRecord,
+          history: [
+            ...target.history,
+            {
+              stage: target.stage,
+              actorName: currentUser.name,
+              actorRole: currentUser.title,
+              timestamp: nowLabel,
+              note: `Tahap Sosialisasi Selesai (${payload.socializationDate} · ${payload.method.trim()} · Sasaran: ${payload.targetAudience.trim()}). Otomatis terintegrasi ke Portal UMAN.`,
+            },
+          ],
+        };
+
+        const notif = makeWorkflowEvent({
+          eventType: 'socialization_completed',
+          doc: updatedDoc,
+          actorName: currentUser.name,
+          actorId: currentUser.id,
+          badgeLabel: 'SOSIALISASI SELESAI',
+          title: `Sosialisasi Dokumen Selesai: ${updatedDoc.title}`,
+          description: `${currentUser.name} (${updatedDoc.unit}) telah menyelesaikan sosialisasi (${payload.method.trim()}) pada ${payload.socializationDate} dan tersimpan di Portal UMAN.`,
+          severity: 'info',
+          targetAction: 'socialization',
+          timestamp: nowLabel,
+          recipientRoles: ['admin_qr'],
+        });
+
+        const auditEntry = makeAuditEntry({
+          doc: updatedDoc,
+          actor: currentUser,
+          action: 'release',
+          timestamp: nowLabel,
+          previousStatus: target.socializationStatus || 'menunggu_sosialisasi',
+          newStatus: 'sosialisasi_selesai',
+          details: `${currentUser.name} menyelesaikan Tahap Sosialisasi Dokumen "${updatedDoc.title}" (${updatedDoc.unit}) dan otomatis merekam bukti ke Portal UMAN pada ${formatWibDateTime(nowLabel)}.`,
+        });
+
+        setState((prev) => ({
+          ...prev,
+          documents: prev.documents.map((d) => (d.id === docId ? updatedDoc : d)),
+          umands: [newUmand, ...prev.umands.filter((u) => u.id !== umandId)],
+          auditLogs: [auditEntry, ...prev.auditLogs].slice(0, 300),
+          workflowNotifications: [notif, ...prev.workflowNotifications].slice(0, 120),
+          readNotificationIds: Array.from(new Set([...prev.readNotificationIds, `notif-soc-${docId}`, `left-soc-${docId}`])),
+        }));
+
+        if (auth.currentUser) {
+          void saveFirestoreDocumentMetadata(updatedDoc, currentUser.role === 'admin_qr').catch(() => {});
+        }
+
+        addToast({
+          type: 'success',
+          title: 'Sosialisasi Selesai & Tersimpan di Portal UMAN',
+          description: `Status "${target.title}" diperbarui menjadi SOSIALISASI SELESAI dan Admin QR telah diberitahu.`,
+        });
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : 'Gagal menyimpan data sosialisasi.' };
+      }
+    },
+    [currentUser, state.documents, addToast, guardDirekturMutation]
+  );
+
+  const updateSocializationByQr: AppStoreValue['updateSocializationByQr'] = useCallback(
+    (docId, patch) => {
+      if (!currentUser || currentUser.role !== 'admin_qr') {
+        return { ok: false, error: 'Hanya Admin QR yang berwenang mengedit data sosialisasi dokumen.' };
+      }
+      const target = state.documents.find((d) => d.id === docId);
+      if (!target) return { ok: false, error: 'Dokumen tidak ditemukan.' };
+      const nowLabel = currentUtcTimestamp();
+      const mergedRecord: DocumentSocializationRecord = {
+        socializationDate: patch.socializationDate ?? target.socializationRecord?.socializationDate ?? currentWibToday(),
+        method: patch.method ?? target.socializationRecord?.method ?? 'Rapat Unit / Sosialisasi Langsung',
+        targetAudience: patch.targetAudience ?? target.socializationRecord?.targetAudience ?? `Seluruh Staf Unit ${target.unit}`,
+        materialSummary: patch.materialSummary ?? target.socializationRecord?.materialSummary ?? '',
+        notes: patch.notes ?? target.socializationRecord?.notes ?? '',
+        evidenceFileName: patch.evidenceFileName ?? target.socializationRecord?.evidenceFileName,
+        evidenceVaultKey: patch.evidenceVaultKey ?? target.socializationRecord?.evidenceVaultKey,
+        submittedBy: target.socializationRecord?.submittedBy ?? currentUser.name,
+        submittedByUserId: target.socializationRecord?.submittedByUserId ?? currentUser.id,
+        submittedAt: target.socializationRecord?.submittedAt ?? nowLabel,
+        linkedUmandId: target.socializationRecord?.linkedUmandId ?? target.linkedUmandId,
+        updatedByQr: currentUser.name,
+        updatedByQrAt: nowLabel,
+      };
+      const updatedDoc: HospitalDocument = {
+        ...target,
+        socializationRecord: mergedRecord,
+        socializedAt: mergedRecord.socializationDate,
+      };
+      setState((prev) => ({
+        ...prev,
+        documents: prev.documents.map((d) => (d.id === docId ? updatedDoc : d)),
+        umands: prev.umands.map((u) =>
+          u.id === mergedRecord.linkedUmandId
+            ? {
+                ...u,
+                eventDate: mergedRecord.socializationDate,
+                notulenSummary: `[Metode: ${mergedRecord.method} | Sasaran: ${mergedRecord.targetAudience}] ${mergedRecord.materialSummary}${mergedRecord.notes ? ` | Catatan: ${mergedRecord.notes}` : ''}`,
+              }
+            : u
+        ),
+      }));
+      if (auth.currentUser) {
+        void saveFirestoreDocumentMetadata(updatedDoc, true).catch(() => {});
+      }
+      addToast({
+        type: 'success',
+        title: 'Data Sosialisasi Diperbarui',
+        description: `Perubahan sosialisasi "${target.title}" tersinkron ke Portal UMAN.`,
+      });
+      return { ok: true };
+    },
+    [currentUser, state.documents, addToast]
+  );
+
   const resetDemoData = useCallback(() => {
     if (guardDirekturMutation()) return;
     if (!currentUser || currentUser.role !== 'admin_qr') return;
@@ -7960,6 +8658,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       auditLogs: [resetAudit, ...createSeedAuditLogs()].slice(0, 300),
       syncConfig: prev.syncConfig,
       syncLogs: [],
+      notificationSettings: prev.notificationSettings ?? { nearExpiryDays: 90 },
       workflowNotifications: [],
       dismissedNotificationIds: [],
       readNotificationIds: [],
@@ -7983,6 +8682,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     pokjaFiles: state.pokjaFiles,
     umands: state.umands,
     accreditation: state.accreditation,
+    notificationSettings: state.notificationSettings,
     trainings: state.trainings,
     reminders: state.reminders,
     auditLogs: state.auditLogs,
@@ -8046,6 +8746,13 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     recordDocumentAccess,
     runPeriodicEvaluation,
     markAnnualReviewVerified,
+    updateNotificationSettings,
+    uploadLegacyMasterPdf,
+    updateMasterDocumentMeta,
+    submitDocumentReview,
+    requestDocumentSocialization,
+    submitDocumentSocialization,
+    updateSocializationByQr,
     createUmand,
     saveDocumentUmand,
     updateUmandRecord,

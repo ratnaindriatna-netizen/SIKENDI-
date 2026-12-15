@@ -27,6 +27,12 @@ import {
 } from '../types/qr';
 import { PageHeroBanner } from './PageHeroBanner';
 import { HorizontalScrollContainer } from './HorizontalScrollContainer';
+import {
+  getDivisionUnits,
+  groupMasterUnitsByDivision,
+} from '../data/masterData';
+
+const MHKN_DIVISIONS = ['Medical', 'Ancillary', 'Nursing', 'Komite', 'Management'] as const;
 
 const ROLE_LABELS: Record<UserRole, string> = {
   admin_qr: 'Admin QR',
@@ -96,6 +102,7 @@ export const AccountsView: React.FC = () => {
   const [editTitle, setEditTitle] = useState('');
   const [editUnit, setEditUnit] = useState<HospitalUnit>('IGD');
   const [editManagedUnits, setEditManagedUnits] = useState<HospitalUnit[]>([]);
+  const [editActive, setEditActive] = useState<boolean>(true);
   const [editError, setEditError] = useState('');
 
   // Reset password state
@@ -135,6 +142,16 @@ export const AccountsView: React.FC = () => {
       );
     });
   }, [users, searchQuery, roleFilter]);
+
+  const groupedMasterUnits = useMemo(
+    () => groupMasterUnitsByDivision(masterUnits),
+    [masterUnits]
+  );
+
+  const ancillaryUnitNames = useMemo(
+    () => getDivisionUnits(masterUnits, 'Ancillary'),
+    [masterUnits]
+  );
 
   const filteredMasterUnits = useMemo(() => {
     const q = unitSearch.trim().toLowerCase();
@@ -218,7 +235,12 @@ export const AccountsView: React.FC = () => {
       role,
       positionLevel,
       unit,
-      managedUnits: role === 'kadep' || role === 'kadiv' ? managedUnits : undefined,
+      managedUnits:
+        role === 'kadep' || role === 'kadiv'
+          ? managedUnits
+          : role === 'kanit' && managedUnits.length > 0
+          ? Array.from(new Set([unit, ...managedUnits]))
+          : undefined,
     });
     if (!res.ok && res.error) {
       setErrorMsg(res.error);
@@ -243,6 +265,7 @@ export const AccountsView: React.FC = () => {
     setEditTitle(u.title);
     setEditUnit(u.unit);
     setEditManagedUnits(u.managedUnits && u.managedUnits.length > 0 ? u.managedUnits : [u.unit]);
+    setEditActive(u.active);
     setEditError('');
     setResetTarget(null);
     setDeleteTarget(null);
@@ -284,7 +307,13 @@ export const AccountsView: React.FC = () => {
       positionLevel: editPosition,
       title: editTitle.trim(),
       unit: editUnit,
-      managedUnits: editRole === 'kadep' || editRole === 'kadiv' ? editManagedUnits : undefined,
+      active: editingUser.id === currentUser.id ? true : editActive,
+      managedUnits:
+        editRole === 'kadep' || editRole === 'kadiv'
+          ? editManagedUnits
+          : editRole === 'kanit' && editManagedUnits.length > 0
+          ? Array.from(new Set([editUnit, ...editManagedUnits]))
+          : undefined,
     });
     if (!res.ok) {
       setEditError(res.error ?? 'Gagal menyimpan perubahan akun.');
@@ -632,29 +661,75 @@ export const AccountsView: React.FC = () => {
                 </div>
               </div>
 
-              {(role === 'kadep' || role === 'kadiv') && (
-                <div className="rounded-2xl border border-[#0065A4]/20 bg-[#0065A4]/[0.04] p-4 space-y-2">
-                  <p className="text-xs font-bold text-[#004E82]">
-                    Unit Wewenang Persetujuan ({role === 'kadep' ? 'Kadep' : 'Kadiv'}) *
-                  </p>
-                  <div className="flex flex-wrap gap-1.5 pt-1 max-h-44 overflow-y-auto pr-1">
-                    {allUnits.map((u) => {
-                      const checked = managedUnits.includes(u);
-                      return (
-                        <button
-                          key={u}
-                          type="button"
-                          onClick={() => toggleManagedUnit(u)}
-                          className={`rounded-full px-3 py-1 text-xs font-semibold border transition-all ${
-                            checked
-                              ? 'bg-[#0065A4] text-white border-[#0065A4]'
-                              : 'bg-white text-slate-600 border-slate-200 hover:border-[#0065A4]/40'
-                          }`}
-                        >
-                          {u}
-                        </button>
-                      );
-                    })}
+              {(role === 'kanit' || role === 'kadep' || role === 'kadiv') && (
+                <div className="rounded-2xl border border-[#0065A4]/20 bg-[#0065A4]/[0.04] p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs font-bold text-[#004E82]">
+                      Unit Wewenang ({role === 'kanit' ? 'Kanit / Multi-Unit Opsional' : role === 'kadep' ? 'Kadep' : 'Kadiv'}) *
+                    </p>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setManagedUnits((prev) =>
+                            Array.from(new Set([...prev, ...ancillaryUnitNames]))
+                          )
+                        }
+                        className="rounded-full border border-[#00A63E]/40 bg-[#00A63E]/10 px-3 py-1 text-[11px] font-bold text-[#007E2E] hover:bg-[#00A63E] hover:text-white transition-colors"
+                      >
+                        Pilih Semua Unit Ancillary ({ancillaryUnitNames.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setManagedUnits([unit])}
+                        className="rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-100"
+                      >
+                        Reset ke Unit Induk
+                      </button>
+                    </div>
+                  </div>
+                  <div className="space-y-2.5 max-h-60 overflow-y-auto pr-1">
+                    {groupedMasterUnits.map((group) => (
+                      <div key={group.division} className="space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                            Divisi {group.division} ({group.units.length})
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setManagedUnits((prev) =>
+                                Array.from(
+                                  new Set([...prev, ...group.units.map((u) => u.name)])
+                                )
+                              )
+                            }
+                            className="text-[10.5px] font-semibold text-[#0065A4] hover:underline"
+                          >
+                            Pilih semua {group.division}
+                          </button>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {group.units.map((u) => {
+                            const checked = managedUnits.includes(u.name);
+                            return (
+                              <button
+                                key={u.id}
+                                type="button"
+                                onClick={() => toggleManagedUnit(u.name)}
+                                className={`rounded-full px-3 py-1 text-xs font-semibold border transition-all ${
+                                  checked
+                                    ? 'bg-[#0065A4] text-white border-[#0065A4]'
+                                    : 'bg-white text-slate-600 border-slate-200 hover:border-[#0065A4]/40'
+                                }`}
+                              >
+                                {u.name}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
                   </div>
                 </div>
               )}
@@ -786,31 +861,89 @@ export const AccountsView: React.FC = () => {
                     ))}
                   </select>
                 </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700">Status Akun</label>
+                  <select
+                    value={editActive ? 'active' : 'inactive'}
+                    disabled={editingUser.id === currentUser.id}
+                    onChange={(e) => setEditActive(e.target.value === 'active')}
+                    className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm disabled:bg-slate-100"
+                  >
+                    <option value="active">Aktif</option>
+                    <option value="inactive">Nonaktif</option>
+                  </select>
+                </div>
               </div>
 
-              {(editRole === 'kadep' || editRole === 'kadiv') && (
-                <div className="rounded-2xl border border-[#0065A4]/20 bg-[#0065A4]/[0.04] p-4 space-y-2">
-                  <p className="text-xs font-bold text-[#004E82]">
-                    Unit Wewenang Persetujuan ({editRole === 'kadep' ? 'Kadep' : 'Kadiv'}) *
-                  </p>
-                  <div className="flex flex-wrap gap-1.5 max-h-44 overflow-y-auto pr-1">
-                    {allUnits.map((u) => {
-                      const checked = editManagedUnits.includes(u);
-                      return (
-                        <button
-                          key={u}
-                          type="button"
-                          onClick={() => toggleEditManagedUnit(u)}
-                          className={`rounded-full px-3 py-1 text-xs font-semibold border transition-all ${
-                            checked
-                              ? 'bg-[#0065A4] text-white border-[#0065A4]'
-                              : 'bg-white text-slate-600 border-slate-200'
-                          }`}
-                        >
-                          {u}
-                        </button>
-                      );
-                    })}
+              {(editRole === 'kanit' || editRole === 'kadep' || editRole === 'kadiv') && (
+                <div className="rounded-2xl border border-[#0065A4]/20 bg-[#0065A4]/[0.04] p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs font-bold text-[#004E82]">
+                      Unit Wewenang ({editRole === 'kanit' ? 'Kanit / Multi-Unit' : editRole === 'kadep' ? 'Kadep' : 'Kadiv'}) *
+                    </p>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEditManagedUnits((prev) =>
+                            Array.from(new Set([...prev, ...ancillaryUnitNames]))
+                          )
+                        }
+                        className="rounded-full border border-[#00A63E]/40 bg-[#00A63E]/10 px-3 py-1 text-[11px] font-bold text-[#007E2E] hover:bg-[#00A63E] hover:text-white transition-colors"
+                      >
+                        Pilih Semua Unit Ancillary ({ancillaryUnitNames.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditManagedUnits([editUnit])}
+                        className="rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-100"
+                      >
+                        Reset ke Unit Induk
+                      </button>
+                    </div>
+                  </div>
+                  <div className="space-y-2.5 max-h-60 overflow-y-auto pr-1">
+                    {groupedMasterUnits.map((group) => (
+                      <div key={group.division} className="space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                            Divisi {group.division} ({group.units.length})
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEditManagedUnits((prev) =>
+                                Array.from(
+                                  new Set([...prev, ...group.units.map((u) => u.name)])
+                                )
+                              )
+                            }
+                            className="text-[10.5px] font-semibold text-[#0065A4] hover:underline"
+                          >
+                            Pilih semua {group.division}
+                          </button>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {group.units.map((u) => {
+                            const checked = editManagedUnits.includes(u.name);
+                            return (
+                              <button
+                                key={u.id}
+                                type="button"
+                                onClick={() => toggleEditManagedUnit(u.name)}
+                                className={`rounded-full px-3 py-1 text-xs font-semibold border transition-all ${
+                                  checked
+                                    ? 'bg-[#0065A4] text-white border-[#0065A4]'
+                                    : 'bg-white text-slate-600 border-slate-200 hover:border-[#0065A4]/40'
+                                }`}
+                              >
+                                {u.name}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
                   </div>
                 </div>
               )}
@@ -1203,16 +1336,21 @@ export const AccountsView: React.FC = () => {
               </div>
               <div>
                 <label htmlFor="new-unit-div" className="block text-xs font-semibold text-slate-700">
-                  Divisi (Opsional)
+                  Divisi
                 </label>
-                <input
+                <select
                   id="new-unit-div"
-                  type="text"
                   value={newUnitDivision}
                   onChange={(e) => setNewUnitDivision(e.target.value)}
-                  placeholder="Medical / Nursing / Ancillary"
                   className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm focus:border-[#0065A4] focus:outline-none"
-                />
+                >
+                  <option value="">-- Pilih Divisi --</option>
+                  {MHKN_DIVISIONS.map((div) => (
+                    <option key={div} value={div}>
+                      {div}
+                    </option>
+                  ))}
+                </select>
               </div>
             </div>
 
@@ -1269,12 +1407,18 @@ export const AccountsView: React.FC = () => {
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-700">Divisi</label>
-                  <input
-                    type="text"
+                  <select
                     value={editUnitDivision}
                     onChange={(e) => setEditUnitDivision(e.target.value)}
                     className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
-                  />
+                  >
+                    <option value="">-- Pilih Divisi --</option>
+                    {MHKN_DIVISIONS.map((div) => (
+                      <option key={div} value={div}>
+                        {div}
+                      </option>
+                    ))}
+                  </select>
                 </div>
               </div>
               {editUnitError && (

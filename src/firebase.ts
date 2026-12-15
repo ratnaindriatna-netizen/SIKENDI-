@@ -25,11 +25,14 @@ import {
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 import type {
+  DocumentReviewRecord,
   HospitalDocument,
   HospitalUnit,
+  NotificationSettings,
   NumberingRequest,
   NumberingRequestCategory,
   NumberingRequestStatus,
+  SocializationStatus,
   UnitMasterEntry,
   UserAccount,
   UserPositionLevel,
@@ -375,13 +378,10 @@ export async function saveFirestoreAccount(account: UserAccount): Promise<void> 
   const docPath = `portal_accounts/${accountId}`;
   const ref = doc(db, 'portal_accounts', accountId);
   const managedUnits =
-    account.role === 'kadep' || account.role === 'kadiv'
-      ? clampStringList(
-          account.managedUnits && account.managedUnits.length > 0
-            ? account.managedUnits
-            : [account.unit],
-          40
-        )
+    Array.isArray(account.managedUnits) && account.managedUnits.length > 0
+      ? clampStringList(account.managedUnits, 40)
+      : account.role === 'kadep' || account.role === 'kadiv'
+      ? clampStringList([account.unit], 40)
       : undefined;
 
   try {
@@ -536,6 +536,14 @@ export async function listFirestoreDocuments(
         lastReviewedAt: clampString(data.lastReviewedAt, 32, ''),
         distributed: Boolean(data.distributed),
         socialized: Boolean(data.socialized),
+        documentYear: typeof data.documentYear === 'number' ? data.documentYear : undefined,
+        hasUploadedPdf: typeof data.hasUploadedPdf === 'boolean' ? data.hasUploadedPdf : undefined,
+        socializationStatus:
+          data.socializationStatus === 'belum_disosialisasikan' ||
+          data.socializationStatus === 'menunggu_sosialisasi' ||
+          data.socializationStatus === 'sosialisasi_selesai'
+            ? (data.socializationStatus as SocializationStatus)
+            : undefined,
         wordFileName: typeof data.wordFileName === 'string' ? data.wordFileName : undefined,
         pdfFileName: typeof data.pdfFileName === 'string' ? data.pdfFileName : undefined,
         numberingRequestId:
@@ -581,6 +589,15 @@ export async function saveFirestoreDocumentMetadata(
       if (docItem.pdfFileName) {
         patch.pdfFileName = clampString(docItem.pdfFileName, 240);
       }
+      if (typeof docItem.documentYear === 'number') {
+        patch.documentYear = docItem.documentYear;
+      }
+      if (typeof docItem.hasUploadedPdf === 'boolean') {
+        patch.hasUploadedPdf = docItem.hasUploadedPdf;
+      }
+      if (docItem.socializationStatus) {
+        patch.socializationStatus = docItem.socializationStatus;
+      }
       if (isAdminUser) {
         patch.docNumber = normalizedDocNum;
         patch.sequenceNumber = noNumCat
@@ -622,6 +639,15 @@ export async function saveFirestoreDocumentMetadata(
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       };
+      if (typeof docItem.documentYear === 'number') {
+        payload.documentYear = docItem.documentYear;
+      }
+      if (typeof docItem.hasUploadedPdf === 'boolean') {
+        payload.hasUploadedPdf = docItem.hasUploadedPdf;
+      }
+      if (docItem.socializationStatus) {
+        payload.socializationStatus = docItem.socializationStatus;
+      }
       if (docItem.workflowSubStatus) {
         payload.workflowSubStatus = clampString(docItem.workflowSubStatus, 80);
       }
@@ -752,7 +778,9 @@ export function subscribeFirestoreNotifications(
               : 'info',
           targetAction:
             data.targetAction === 'document_detail' ||
-            data.targetAction === 'numbering_requests'
+            data.targetAction === 'numbering_requests' ||
+            data.targetAction === 'review_dokumen' ||
+            data.targetAction === 'socialization'
               ? data.targetAction
               : 'approval_queue',
           createdAt: clampString(data.createdAtIso, 48, new Date().toISOString()),
@@ -888,4 +916,84 @@ export function subscribeFirestoreNumberingRequests(
     }
   );
 }
+
+export async function saveFirestoreDocumentReview(
+  review: DocumentReviewRecord,
+  docMeta: { docNumber: string; docTitle: string; unit: HospitalUnit }
+): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) return;
+  const safeId = sanitizeFirestoreId(review.id, 'rev');
+  const docPath = `document_reviews/${safeId}`;
+  const ref = doc(db, 'document_reviews', safeId);
+  try {
+    const payload: Record<string, unknown> = {
+      id: safeId,
+      docId: clampString(review.docId, 120, 'doc'),
+      docNumber: clampString(docMeta.docNumber, 120, ''),
+      docTitle: clampString(docMeta.docTitle, 240, 'Dokumen'),
+      unit: clampString(docMeta.unit, 80, 'QR'),
+      reviewYear: Math.max(2000, Math.min(2100, Number(review.reviewYear || new Date().getFullYear()))),
+      reviewDate: clampString(review.reviewDate, 32, new Date().toISOString().slice(0, 10)),
+      reviewerName: clampString(review.reviewerName, 120, 'Reviewer'),
+      reviewerTitle: clampString(review.reviewerTitle, 120, 'Staf MHKN'),
+      reviewerRole: review.reviewerRole,
+      matchesCurrentCondition: Boolean(review.matchesCurrentCondition),
+      matchesLatestRegulation: Boolean(review.matchesLatestRegulation),
+      outcome: review.outcome,
+      notes: clampString(review.notes, 1500, ''),
+      recommendation: clampString(review.recommendation, 1500, ''),
+      formFileName: clampString(review.formFileName, 240, ''),
+      submittedAt: clampString(review.submittedAt, 48, new Date().toISOString()),
+      ownerUid: uid,
+      createdAt: serverTimestamp(),
+    };
+    if (review.revisionFileName) {
+      payload.revisionFileName = clampString(review.revisionFileName, 240);
+    }
+    await setDoc(ref, payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, docPath);
+  }
+}
+
+export async function saveFirestoreNotificationSettings(
+  settings: NotificationSettings
+): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) return;
+  const docPath = 'portal_settings/notifications';
+  const ref = doc(db, 'portal_settings', 'notifications');
+  try {
+    await setDoc(ref, {
+      id: 'notifications',
+      nearExpiryDays: Math.max(7, Math.min(365, Number(settings.nearExpiryDays || 90))),
+      updatedBy: clampString(settings.updatedBy, 120, 'Admin QR'),
+      updatedAtIso: clampString(settings.updatedAt, 48, new Date().toISOString()),
+      ownerUid: uid,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, docPath);
+  }
+}
+
+export async function loadFirestoreNotificationSettings(): Promise<NotificationSettings | null> {
+  if (!auth.currentUser) return null;
+  const docPath = 'portal_settings/notifications';
+  try {
+    const snap = await getDoc(doc(db, 'portal_settings', 'notifications'));
+    if (!snap.exists()) return null;
+    const data = snap.data();
+    const days = Number(data.nearExpiryDays);
+    return {
+      nearExpiryDays: Number.isFinite(days) && days >= 7 && days <= 365 ? days : 90,
+      updatedBy: typeof data.updatedBy === 'string' ? data.updatedBy : undefined,
+      updatedAt: typeof data.updatedAtIso === 'string' ? data.updatedAtIso : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
 

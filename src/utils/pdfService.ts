@@ -290,12 +290,8 @@ export function buildDocumentPreviewPdfBytes(
     styles: { fontSize: 8.5, cellPadding: 3 },
     body: [
       [
-        'Jenis Salinan (CC / UNCC)',
-        doc.copyStampType === 'uncc'
-          ? 'UNCC (Uncontrolled Copy)'
-          : doc.ccCompleted
-          ? 'CC (Controlled Copy)'
-          : 'Belum Diberikan Copy',
+        'Jenis Salinan (CC)',
+        doc.ccCompleted ? 'CC (Controlled Copy)' : 'Belum Diberikan Copy',
       ],
       ['Unit Penerima Distribusi (CC)', doc.ccUnits.join(', ')],
       [

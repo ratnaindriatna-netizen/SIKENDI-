@@ -24,7 +24,6 @@ import {
 } from 'lucide-react';
 import { useAppStore, type DocBinarySlot } from '../../context/AppStore';
 import type {
-  CopyStampType,
   HospitalDocument,
   LifecycleStage,
   ManualSignatureStatus,
@@ -60,7 +59,6 @@ import {
 } from '../../utils/kebijakanGenerator';
 import {
   loadOfficialCcAsset,
-  loadOfficialUcAsset,
   processOfficialCcForDocument,
 } from '../../utils/ccStampService';
 import { EmbeddedPdfViewer } from './EmbeddedPdfViewer';
@@ -107,13 +105,12 @@ export const DocumentDetailModal: React.FC<DocumentDetailModalProps> = ({
   const {
     currentUser,
     umands,
+    notificationSettings,
     officialCcAsset,
-    officialUcAsset,
     recordDocumentAccess,
     updateDocument,
     updateOfficialSpoMeta,
     applyControlCopyStamp,
-    downloadUncontrolledCopyPdf,
     resolveDocBinary,
     resolveVaultBinaryByKey,
     addToast,
@@ -133,10 +130,9 @@ export const DocumentDetailModal: React.FC<DocumentDetailModalProps> = ({
   const [qrRevisionNumber, setQrRevisionNumber] = useState('00');
   const [qrRevisionRows, setQrRevisionRows] = useState<SpoRevisionRow[]>([]);
   const [savingQrMeta, setSavingQrMeta] = useState(false);
-  const [downloadingUc, setDownloadingUc] = useState(false);
 
-  // Revisi 10: Admin QR-only CC / UNCC Finalization & External Copy panel (unselected by default)
-  const [selectedCopyChoice, setSelectedCopyChoice] = useState<CopyStampType | null>(null);
+  // Admin QR-only Controlled Copy (CC) Finalization panel
+  const [ccSelected, setCcSelected] = useState(false);
   const [copyPreviewLoading, setCopyPreviewLoading] = useState(false);
   const [copyPreviewBlobUrl, setCopyPreviewBlobUrl] = useState<string | null>(null);
   const [copySaving, setCopySaving] = useState(false);
@@ -155,7 +151,7 @@ export const DocumentDetailModal: React.FC<DocumentDetailModalProps> = ({
       setActiveTab(initialTab);
       setEditing(false);
       setEditingQrMeta(false);
-      setSelectedCopyChoice(null);
+      setCcSelected(false);
       setCopyFeedback('');
       setCopyPreviewBlobUrl((prev) => {
         if (prev) URL.revokeObjectURL(prev);
@@ -227,7 +223,7 @@ export const DocumentDetailModal: React.FC<DocumentDetailModalProps> = ({
 
   if (!doc || typeof window === 'undefined') return null;
 
-  const health = analyzeDocumentHealth(doc);
+  const health = analyzeDocumentHealth(doc, new Date(), notificationSettings.nearExpiryDays);
   const policy = getDocumentWorkflowPolicy(doc.category);
   const currentIdx = getStageIndex(doc.stage);
   const linkedUmand = umands.find(
@@ -451,25 +447,8 @@ export const DocumentDetailModal: React.FC<DocumentDetailModalProps> = ({
     }
   };
 
-  const handleDownloadUc = async () => {
-    if (!allowDownload) {
-      addToast({
-        type: 'warning',
-        title: VIEW_ONLY_OTHER_UNIT_LABEL,
-        description: 'Anda hanya dapat melihat pratinjau untuk dokumen di luar cakupan Anda.',
-      });
-      return;
-    }
-    setDownloadingUc(true);
-    try {
-      await downloadUncontrolledCopyPdf(doc.id);
-    } finally {
-      setDownloadingUc(false);
-    }
-  };
-
-  const handleSelectCopyChoice = (choice: CopyStampType) => {
-    setSelectedCopyChoice(choice);
+  const handleToggleCcChoice = () => {
+    setCcSelected(true);
     setCopyFeedback('');
     setCopyPreviewBlobUrl((prev) => {
       if (prev) URL.revokeObjectURL(prev);
@@ -478,16 +457,13 @@ export const DocumentDetailModal: React.FC<DocumentDetailModalProps> = ({
   };
 
   const handlePreviewStampedCopy = async () => {
-    if (!isAdminQr || !selectedCopyChoice) return;
+    if (!isAdminQr || !ccSelected) return;
     setCopyPreviewLoading(true);
     setCopyFeedback('');
     try {
-      const asset =
-        selectedCopyChoice === 'uncc'
-          ? officialUcAsset ?? (await loadOfficialUcAsset())
-          : officialCcAsset ?? (await loadOfficialCcAsset());
+      const asset = officialCcAsset ?? (await loadOfficialCcAsset());
       if (!asset) {
-        setCopyFeedback('Aset gambar stempel resmi belum tersedia.');
+        setCopyFeedback('Aset gambar stempel resmi Controlled Copy belum tersedia.');
         return;
       }
       // Hydrate strictly from pristine unstamped master so preview NEVER double-stamps
@@ -501,7 +477,7 @@ export const DocumentDetailModal: React.FC<DocumentDetailModalProps> = ({
         ...doc,
         signedPdfBase64: pristinePrePdf ?? doc.signedPdfBase64,
       };
-      const result = await processOfficialCcForDocument(hydrated, asset, selectedCopyChoice);
+      const result = await processOfficialCcForDocument(hydrated, asset, 'cc');
       const commaIdx = result.postCcPdfDataUrl.indexOf(',');
       const b64 = commaIdx >= 0 ? result.postCcPdfDataUrl.slice(commaIdx + 1) : result.postCcPdfDataUrl;
       const bin = atob(b64);
@@ -515,26 +491,26 @@ export const DocumentDetailModal: React.FC<DocumentDetailModalProps> = ({
         return blobUrl;
       });
     } catch {
-      setCopyFeedback('Gagal menyusun pratinjau hasil stempel PDF.');
+      setCopyFeedback('Gagal menyusun pratinjau hasil stempel PDF Controlled Copy.');
     } finally {
       setCopyPreviewLoading(false);
     }
   };
 
   const handleSaveFinalCopy = async () => {
-    if (!isAdminQr || !selectedCopyChoice) return;
+    if (!isAdminQr || !ccSelected) return;
     setCopySaving(true);
     setCopyFeedback('');
     try {
       const res = await applyControlCopyStamp(doc.id, {
-        copyType: selectedCopyChoice,
+        copyType: 'cc',
         ccUnits: doc.ccUnits,
       });
       if (!res.ok) {
-        setCopyFeedback(res.error || 'Gagal menyimpan finalisasi salinan.');
+        setCopyFeedback(res.error || 'Gagal menyimpan finalisasi Controlled Copy (CC).');
       } else {
         setCopyFeedback(
-          `Salinan ${selectedCopyChoice === 'uncc' ? 'UNCC (Uncontrolled Copy)' : 'CC (Controlled Copy)'} berhasil disimpan final tanpa mengubah dokumen master asli.`
+          'Salinan CC (Controlled Copy) berhasil disimpan final tanpa mengubah dokumen master asli.'
         );
       }
     } finally {
@@ -788,21 +764,6 @@ export const DocumentDetailModal: React.FC<DocumentDetailModalProps> = ({
                         <Download className="w-3.5 h-3.5" />
                         <span>Unduh PDF</span>
                       </button>
-                      {isAdminQr && policy.requiresControlCopy && (
-                        <button
-                          type="button"
-                          disabled={downloadingUc}
-                          onClick={() => void handleDownloadUc()}
-                          className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:border-[#0065A4] hover:text-[#0065A4] disabled:opacity-50 transition-all whitespace-nowrap"
-                        >
-                          {downloadingUc ? (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          ) : (
-                            <Stamp className="w-3.5 h-3.5 text-[#0065A4]" />
-                          )}
-                          <span>Uncontrolled Copy</span>
-                        </button>
-                      )}
                       {doc.externalLink && (
                         <a
                           href={doc.externalLink}
@@ -1164,14 +1125,10 @@ export const DocumentDetailModal: React.FC<DocumentDetailModalProps> = ({
                 </div>
                 {isAdminQr && policy.requiresControlCopy && (
                   <div>
-                    <dt className="text-xs text-slate-500">Status Salinan (CC / UNCC) &amp; Distribusi</dt>
+                    <dt className="text-xs text-slate-500">Status Salinan (CC) &amp; Distribusi</dt>
                     <dd className="mt-0.5 text-xs text-slate-900">
                       <span className="font-semibold text-[#0065A4]">
-                        {doc.copyStampType === 'uncc'
-                          ? 'UNCC – Uncontrolled Copy'
-                          : doc.ccCompleted
-                          ? 'CC – Controlled Copy'
-                          : 'Belum Diberikan Copy'}
+                        {doc.ccCompleted ? 'CC – Controlled Copy' : 'Belum Diberikan Copy'}
                       </span>
                       <span className="text-slate-400 mx-1.5">·</span>
                       <span>Unit: {doc.ccUnits.join(', ')}</span>
@@ -1180,13 +1137,24 @@ export const DocumentDetailModal: React.FC<DocumentDetailModalProps> = ({
                 )}
                 {policy.requiresSocialization && (
                   <div>
-                    <dt className="text-xs text-slate-500">Sosialisasi Portal UMAN</dt>
+                    <dt className="text-xs text-slate-500">Status Sosialisasi &amp; Portal UMAN</dt>
                     <dd className="mt-0.5 text-xs text-slate-900">
-                      {linkedUmand
-                        ? `${linkedUmand.eventTitle} (${formatWibDateOnly(linkedUmand.eventDate)})`
-                        : doc.socialized
-                        ? `Tersosialisasi (${formatWibDateTime(doc.socializedAt)})`
-                        : 'Belum ditautkan Portal UMAN'}
+                      {doc.socializationStatus === 'sosialisasi_selesai' || doc.socialized || linkedUmand ? (
+                        <span className="font-semibold text-emerald-700">
+                          SOSIALISASI SELESAI{' '}
+                          {linkedUmand
+                            ? `· ${linkedUmand.eventTitle} (${formatWibDateOnly(linkedUmand.eventDate)})`
+                            : doc.socializedAt
+                            ? `(${formatWibDateTime(doc.socializedAt)})`
+                            : ''}
+                        </span>
+                      ) : doc.socializationStatus === 'menunggu_sosialisasi' ? (
+                        <span className="font-semibold text-amber-700">
+                          MENUNGGU SOSIALISASI (Permintaan dikirim ke Kanit {doc.unit})
+                        </span>
+                      ) : (
+                        <span className="text-slate-500">BELUM DISOSIALISASIKAN</span>
+                      )}
                     </dd>
                   </div>
                 )}
@@ -1338,36 +1306,31 @@ export const DocumentDetailModal: React.FC<DocumentDetailModalProps> = ({
                 </div>
               </div>
 
-              {/* Revisi 10: Admin QR-Only CC / UNCC Finalization & External Distribution Panel (SPO & Kebijakan ONLY) */}
+              {/* Admin QR-Only Controlled Copy (CC) Finalization Panel (SPO & Kebijakan ONLY) */}
               {isAdminQr && policy.requiresControlCopy && (
                 <div className="rounded-2xl border border-[#0065A4]/25 bg-gradient-to-br from-[#F0F6FC]/90 to-white p-4 space-y-3.5">
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div>
                       <p className="text-xs font-bold text-[#004E82] flex items-center gap-1.5">
                         <Stamp className="w-4 h-4 text-[#0065A4]" />
-                        <span>Finalisasi &amp; Distribusi Salinan (CC / UNCC) — Khusus Admin QR</span>
+                        <span>Finalisasi &amp; Distribusi Controlled Copy (CC) — Khusus Admin QR</span>
                       </p>
                       <p className="text-[11px] text-slate-600 mt-0.5">
-                        Pilih jenis salinan terlebih dahulu (belum ada stempel yang aktif sebelum dipilih).
-                        Setelah disimpan final, berkas berstempel akan menggantikan versi sebelum stempel.
+                        Terapkan stempel resmi Controlled Copy (CC) untuk distribusi terkendali internal unit rumah sakit.
+                        Setelah disimpan final, berkas berstempel CC akan tersimpan tanpa mengubah dokumen master asli.
                       </p>
                     </div>
                     <span className="rounded-full border border-[#0065A4]/20 bg-white px-2.5 py-0.5 text-[10px] font-semibold text-[#004E82]">
-                      {doc.copyStampType === 'uncc'
-                        ? 'Aktif: UNCC'
-                        : doc.ccCompleted
-                        ? 'Aktif: CC'
-                        : 'Belum Berstempel'}
+                      {doc.ccCompleted ? 'Aktif: CC' : 'Belum Berstempel'}
                     </span>
                   </div>
 
-                  {/* Radio Choice: Unselected by Default */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
                     <button
                       type="button"
-                      onClick={() => handleSelectCopyChoice('cc')}
-                      className={`text-left rounded-xl border p-3 transition-all ${
-                        selectedCopyChoice === 'cc'
+                      onClick={handleToggleCcChoice}
+                      className={`w-full text-left rounded-xl border p-3 transition-all ${
+                        ccSelected
                           ? 'border-[#0065A4] bg-[#0065A4]/10 shadow-xs'
                           : 'border-slate-200 bg-white hover:border-[#0065A4]/40'
                       }`}
@@ -1378,75 +1341,30 @@ export const DocumentDetailModal: React.FC<DocumentDetailModalProps> = ({
                         </span>
                         <span
                           className={`w-4 h-4 rounded-full border-2 flex items-center justify-center ${
-                            selectedCopyChoice === 'cc'
+                            ccSelected
                               ? 'border-[#0065A4] bg-[#0065A4]'
                               : 'border-slate-300'
                           }`}
                         >
-                          {selectedCopyChoice === 'cc' && (
-                            <span className="w-1.5 h-1.5 rounded-full bg-white" />
-                          )}
+                          {ccSelected && <span className="w-1.5 h-1.5 rounded-full bg-white" />}
                         </span>
                       </div>
                       <p className="text-[11px] text-slate-500 mt-1">
                         Salinan resmi terkendali untuk distribusi internal unit rumah sakit.
                       </p>
                     </button>
-
-                    <button
-                      type="button"
-                      onClick={() => handleSelectCopyChoice('uncc')}
-                      className={`text-left rounded-xl border p-3 transition-all ${
-                        selectedCopyChoice === 'uncc'
-                          ? 'border-[#00A63E] bg-[#00A63E]/10 shadow-xs'
-                          : 'border-slate-200 bg-white hover:border-[#00A63E]/40'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-bold text-slate-900">
-                          UNCC – Uncontrolled Copy
-                        </span>
-                        <span
-                          className={`w-4 h-4 rounded-full border-2 flex items-center justify-center ${
-                            selectedCopyChoice === 'uncc'
-                              ? 'border-[#00A63E] bg-[#00A63E]'
-                              : 'border-slate-300'
-                          }`}
-                        >
-                          {selectedCopyChoice === 'uncc' && (
-                            <span className="w-1.5 h-1.5 rounded-full bg-white" />
-                          )}
-                        </span>
-                      </div>
-                      <p className="text-[11px] text-slate-500 mt-1">
-                        Salinan tidak terkendali khusus untuk kebutuhan distribusi / pihak eksternal.
-                      </p>
-                    </button>
                   </div>
 
-                  {/* Stamp Asset Reference Preview — ONLY shown after Admin explicitly chooses CC or UNCC */}
-                  {selectedCopyChoice && (
+                  {ccSelected && (
                     <div className="rounded-xl border border-slate-200 bg-white p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                       <div className="flex items-center gap-3">
                         <img
-                          src={
-                            selectedCopyChoice === 'uncc'
-                              ? '/assets/cc/uc-stamp-reference.png'
-                              : '/assets/cc/cc-stamp-reference.png'
-                          }
-                          alt={
-                            selectedCopyChoice === 'uncc'
-                              ? 'Referensi Resmi UNCONTROLLED COPY'
-                              : 'Referensi Resmi CONTROLLED COPY'
-                          }
+                          src="/assets/cc/cc-stamp-reference.png"
+                          alt="Referensi Resmi CONTROLLED COPY"
                           className="h-9 w-auto object-contain rounded border border-slate-100 bg-white p-1"
                         />
                         <div className="text-[11px] text-slate-600">
-                          <p className="font-bold text-slate-900">
-                            {selectedCopyChoice === 'uncc'
-                              ? 'Stempel Resmi UNCONTROLLED COPY'
-                              : 'Stempel Resmi CONTROLLED COPY'}
-                          </p>
+                          <p className="font-bold text-slate-900">Stempel Resmi CONTROLLED COPY</p>
                           <p>Dipasang proporsional di kanan bawah setiap halaman tanpa kode registrasi.</p>
                         </div>
                       </div>
@@ -1477,26 +1395,8 @@ export const DocumentDetailModal: React.FC<DocumentDetailModalProps> = ({
                           ) : (
                             <Save className="w-3.5 h-3.5" />
                           )}
-                          <span>
-                            Simpan Final {selectedCopyChoice === 'uncc' ? 'UNCC' : 'CC'}
-                          </span>
+                          <span>Simpan Final CC</span>
                         </button>
-
-                        {selectedCopyChoice === 'uncc' && (
-                          <button
-                            type="button"
-                            disabled={downloadingUc}
-                            onClick={() => void handleDownloadUc()}
-                            className="inline-flex items-center gap-1.5 rounded-full bg-[#00A63E] px-3.5 py-1.5 text-[11px] font-semibold text-white hover:bg-[#008C34] disabled:opacity-50 transition-all"
-                          >
-                            {downloadingUc ? (
-                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                            ) : (
-                              <Download className="w-3.5 h-3.5" />
-                            )}
-                            <span>Unduh PDF UNCC (Eksternal)</span>
-                          </button>
-                        )}
                       </div>
                     </div>
                   )}
@@ -1511,8 +1411,7 @@ export const DocumentDetailModal: React.FC<DocumentDetailModalProps> = ({
                     <div className="rounded-xl border border-slate-300 bg-white p-2 space-y-2">
                       <div className="flex items-center justify-between px-1">
                         <span className="text-[11px] font-bold text-slate-800">
-                          Pratinjau PDF Hasil Stempel{' '}
-                          {selectedCopyChoice === 'uncc' ? 'UNCC' : 'CC'}
+                          Pratinjau PDF Hasil Stempel CC
                         </span>
                         <button
                           type="button"
@@ -1527,7 +1426,7 @@ export const DocumentDetailModal: React.FC<DocumentDetailModalProps> = ({
                       </div>
                       <iframe
                         src={copyPreviewBlobUrl}
-                        title="Pratinjau Hasil Stempel CC / UNCC"
+                        title="Pratinjau Hasil Stempel Controlled Copy"
                         className="w-full h-[380px] rounded-lg border border-slate-200"
                       />
                     </div>
@@ -1541,13 +1440,10 @@ export const DocumentDetailModal: React.FC<DocumentDetailModalProps> = ({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <p className="text-xs font-bold text-[#004E82] flex items-center gap-1.5">
                       <Stamp className="w-3.5 h-3.5" />
-                      <span>
-                        Berkas Final Berstempel{' '}
-                        {doc.copyStampType === 'uncc' ? 'UNCC' : 'CC'} (Word Editable &amp; PDF)
-                      </span>
+                      <span>Berkas Final Berstempel CC (Word Editable &amp; PDF)</span>
                     </p>
                     <span className="font-mono text-[11px] text-emerald-700 font-semibold">
-                      {doc.copyStampType === 'uncc' ? 'UNCC' : 'CC'} · {formatWibDateTime(doc.ccAppliedAt)}
+                      CC · {formatWibDateTime(doc.ccAppliedAt)}
                     </span>
                   </div>
                   <div className="flex flex-wrap gap-2">
@@ -1564,9 +1460,7 @@ export const DocumentDetailModal: React.FC<DocumentDetailModalProps> = ({
                       className="inline-flex items-center gap-1 rounded-full border border-emerald-300 bg-emerald-50 px-3 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-600 hover:text-white"
                     >
                       <Download className="w-3 h-3" />
-                      <span>
-                        Word {doc.copyStampType === 'uncc' ? 'UNCC' : 'CC'} (Editable)
-                      </span>
+                      <span>Word CC (Editable)</span>
                     </button>
                     <button
                       type="button"
@@ -1581,8 +1475,42 @@ export const DocumentDetailModal: React.FC<DocumentDetailModalProps> = ({
                       className="inline-flex items-center gap-1 rounded-full bg-[#00A63E] px-3 py-1 text-[11px] font-semibold text-white hover:bg-[#008C34]"
                     >
                       <Download className="w-3 h-3" />
-                      <span>PDF {doc.copyStampType === 'uncc' ? 'UNCC' : 'CC'}</span>
+                      <span>PDF CC</span>
                     </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Riwayat Review Tahunan (1 Tahun Sekali) */}
+              {doc.reviewHistory && doc.reviewHistory.length > 0 && (
+                <div className="pt-4 border-t border-slate-100 space-y-2">
+                  <p className="text-xs font-bold text-slate-900">
+                    Riwayat Review Tahunan ({doc.reviewHistory.length} Catatan)
+                  </p>
+                  <div className="space-y-1.5">
+                    {doc.reviewHistory.map((rev) => (
+                      <div
+                        key={rev.id}
+                        className="rounded-xl border border-slate-200 bg-slate-50/75 px-3 py-2 text-xs flex flex-wrap items-center justify-between gap-2"
+                      >
+                        <div>
+                          <span className="font-semibold text-slate-900">
+                            Tahun {rev.reviewYear} · {formatWibDateOnly(rev.reviewedAt)}
+                          </span>
+                          <span className="text-slate-500 ml-2">
+                            oleh {rev.reviewerName} ({rev.reviewerUnit})
+                          </span>
+                          <p className="text-[11px] text-slate-600 mt-0.5">{rev.notes}</p>
+                        </div>
+                        <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[10px] font-bold text-emerald-800">
+                          {rev.outcome === 'masih_berlaku'
+                            ? 'Masih Berlaku'
+                            : rev.outcome === 'revisi'
+                            ? 'Perlu Revisi'
+                            : 'Pembaruan'}
+                        </span>
+                      </div>
+                    ))}
                   </div>
                 </div>
               )}
@@ -1787,7 +1715,7 @@ export const DocumentDetailModal: React.FC<DocumentDetailModalProps> = ({
                             )}
                             {rev.ccStage === 'post_cc' && (
                               <span className="ml-2 rounded-full bg-sky-50 border border-sky-200 px-2 py-0.5 text-[10px] text-[#004E82]">
-                                Berstempel {doc.copyStampType === 'uncc' ? 'UNCC' : 'CC'}
+                                Berstempel CC
                               </span>
                             )}
                           </span>

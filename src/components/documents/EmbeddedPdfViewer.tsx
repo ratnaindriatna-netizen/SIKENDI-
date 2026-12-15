@@ -6,7 +6,6 @@ import {
   FileWarning,
   Loader2,
   Lock,
-  Stamp,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -42,10 +41,8 @@ export const EmbeddedPdfViewer: React.FC<EmbeddedPdfViewerProps> = ({
     currentUser,
     recordDocumentAccess,
     resolveDocBinary,
-    downloadUncontrolledCopyPdf,
     addToast,
   } = useAppStore();
-  const isAdminQr = currentUser?.role === 'admin_qr';
   const allowDownload = canDownloadDocument(currentUser, doc);
   const policy = getDocumentWorkflowPolicy(doc.category);
 
@@ -66,7 +63,6 @@ export const EmbeddedPdfViewer: React.FC<EmbeddedPdfViewerProps> = ({
     if (window.innerWidth < 1024) return 0.85;
     return 1.05;
   });
-  const [downloadingUc, setDownloadingUc] = useState(false);
 
   const latestRevisionCount = doc.fileRevisions?.length ?? 0;
   const historyCount = doc.history?.length ?? 0;
@@ -301,23 +297,6 @@ export const EmbeddedPdfViewer: React.FC<EmbeddedPdfViewerProps> = ({
     });
   };
 
-  const handleDownloadUc = async () => {
-    if (!allowDownload) {
-      addToast({
-        type: 'warning',
-        title: VIEW_ONLY_OTHER_UNIT_LABEL,
-        description: 'Anda hanya dapat melihat pratinjau untuk dokumen di luar cakupan Anda.',
-      });
-      return;
-    }
-    setDownloadingUc(true);
-    try {
-      await downloadUncontrolledCopyPdf(doc.id);
-    } finally {
-      setDownloadingUc(false);
-    }
-  };
-
   const hasPdf = !loading && !noPdfUploaded && !errorMsg;
 
   return (
@@ -378,33 +357,15 @@ export const EmbeddedPdfViewer: React.FC<EmbeddedPdfViewerProps> = ({
           <span className="h-4 w-px bg-slate-300 mx-1 hidden sm:inline" aria-hidden="true" />
 
           {allowDownload ? (
-            <>
-              {isAdminQr && policy.requiresControlCopy && (
-                <button
-                  type="button"
-                  disabled={downloadingUc || !hasPdf}
-                  onClick={() => void handleDownloadUc()}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:border-[#0065A4] hover:text-[#0065A4] disabled:opacity-50 transition-all whitespace-nowrap"
-                >
-                  {downloadingUc ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <Stamp className="w-3.5 h-3.5 text-[#0065A4]" />
-                  )}
-                  <span>Uncontrolled Copy</span>
-                </button>
-              )}
-
-              <button
-                type="button"
-                disabled={!hasPdf}
-                onClick={handleDownloadPdf}
-                className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#0065A4] to-[#00A63E] px-3.5 py-1.5 text-xs font-semibold text-white hover:opacity-95 disabled:opacity-45 shadow-sm transition-all whitespace-nowrap"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>Unduh PDF</span>
-              </button>
-            </>
+            <button
+              type="button"
+              disabled={!hasPdf}
+              onClick={handleDownloadPdf}
+              className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#0065A4] to-[#00A63E] px-3.5 py-1.5 text-xs font-semibold text-white hover:opacity-95 disabled:opacity-45 shadow-sm transition-all whitespace-nowrap"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Unduh PDF</span>
+            </button>
           ) : (
             <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-800 whitespace-nowrap">
               <Lock className="w-3.5 h-3.5 shrink-0" />

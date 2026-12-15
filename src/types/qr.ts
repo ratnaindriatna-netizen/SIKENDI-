@@ -19,6 +19,7 @@ export interface UnitMasterEntry {
   name: string;
   divisionCode?: string;
   division?: string;
+  aliases?: string[];
   isLegacy?: boolean;
   active: boolean;
 }
@@ -293,8 +294,82 @@ export type DocumentHealthStatus =
   | 'mendekati_expired'
   | 'perlu_review'
   | 'expired'
+  | 'menunggu_pembaruan'
+  | 'data_belum_lengkap'
   | 'obsolete'
   | 'dalam_proses';
+
+export type DocumentReviewOutcome =
+  | 'tidak_perlu_perubahan'
+  | 'perlu_revisi'
+  | 'perlu_pembaruan';
+
+export interface DocumentReviewRecord {
+  id: string;
+  docId: string;
+  docNumber: string;
+  docTitle: string;
+  unit: HospitalUnit;
+  category: DocumentCategory;
+  effectiveDate: string;
+  reviewYear: number;
+  reviewDate: string;
+  conditionSuitability: string;
+  regulationSuitability: string;
+  outcome: DocumentReviewOutcome;
+  requiresRevision: boolean;
+  notes: string;
+  recommendation: string;
+  reviewerName: string;
+  reviewerTitle: string;
+  formFileName: string;
+  formVaultKey?: string;
+  revisionFileName?: string;
+  revisionVaultKey?: string;
+  submittedByUserId?: string;
+  submittedAt: string;
+}
+
+export type SocializationStatus =
+  | 'belum_diminta'
+  | 'menunggu_sosialisasi'
+  | 'sosialisasi_selesai';
+
+export interface DocumentSocializationRecord {
+  docNumber: string;
+  docTitle: string;
+  unit: HospitalUnit;
+  socializationDate: string;
+  method: string;
+  targetAudience: string;
+  materialSummary: string;
+  notes: string;
+  evidenceFileName?: string;
+  evidenceVaultKey?: string;
+  linkedUmandId?: string;
+  filledByName: string;
+  filledByRole: string;
+  filledAt: string;
+  updatedByQrName?: string;
+  updatedByQrAt?: string;
+}
+
+export interface EffectiveDateHistoryEntry {
+  previousEffectiveDate: string;
+  previousExpiryDate: string;
+  newEffectiveDate: string;
+  newExpiryDate: string;
+  changedBy: string;
+  changedAt: string;
+  reason: string;
+}
+
+export interface NotificationSettings {
+  /** Days before expiry to trigger MENDEKATI EXPIRED (default: 90 days) */
+  nearExpiryDays: number;
+  updatedBy?: string;
+  updatedAt?: string;
+}
 
 export type ExpiryAlertWindow = 'H-1 Bulan' | 'H-3 Bulan' | 'H-6 Bulan' | 'Expired' | null;
 
@@ -379,9 +454,19 @@ export interface HospitalDocument {
 
   createdAt: string;
   documentDate?: string;
+  documentYear?: number;
   effectiveDate: string;
   expiryDate: string;
   lastReviewedAt: string;
+  /** Digitized PDF upload state for Master Data legacy rows (Google Sheets) */
+  hasUploadedPdf?: boolean;
+  legacyPdfVaultKey?: string;
+  legacyPdfUploadedAt?: string;
+  legacyPdfUploadedBy?: string;
+  /** Preserved annual review history across years */
+  reviewHistory?: DocumentReviewRecord[];
+  /** Preserved history whenever effectiveDate / expiryDate changes */
+  effectiveDateHistory?: EffectiveDateHistoryEntry[];
   createdBy: string;
   createdByUserId?: string;
   /** Role akun yang menginput dokumen (menentukan jalur awal & pengembalian 1 tingkat ke bawah) */
@@ -453,6 +538,10 @@ export interface HospitalDocument {
   ccUnits: HospitalUnit[];
   distributedAt?: string;
   socialized: boolean;
+  socializationStatus?: SocializationStatus;
+  socializationRequestedAt?: string;
+  socializationRequestedBy?: string;
+  socializationRecord?: DocumentSocializationRecord;
   linkedUmandId?: string;
   socializedAt?: string;
   socializedBy?: string;
@@ -637,6 +726,7 @@ export interface SyncLogEntry {
 export type MainModule =
   | 'dashboard'
   | 'documents'
+  | 'review_dokumen'
   | 'project'
   | 'accounts'
   | 'timesheets'
@@ -709,7 +799,10 @@ export type WorkflowEventType =
   | 'doc_number_issued'
   | 'numbering_requested'
   | 'numbering_issued'
-  | 'numbering_rejected';
+  | 'numbering_rejected'
+  | 'review_submitted'
+  | 'socialization_requested'
+  | 'socialization_completed';
 
 export interface WorkflowEventNotification {
   id: string;
@@ -727,7 +820,13 @@ export interface WorkflowEventNotification {
   createdAt: string; // ISO UTC (rendered in WIB)
   actorId?: string;
   actorName: string;
-  targetAction: 'approval_queue' | 'document_detail' | 'timesheets' | 'numbering_requests';
+  targetAction:
+    | 'approval_queue'
+    | 'document_detail'
+    | 'timesheets'
+    | 'numbering_requests'
+    | 'review_dokumen'
+    | 'socialization';
   /** Explicit recipients to prevent missed or cross-leaked notifications */
   recipientRoles?: UserRole[];
   recipientUserIds?: string[];
@@ -756,7 +855,13 @@ export interface PortalNotification {
   description: string;
   deadlineDate: string;
   daysRemaining: number;
-  targetAction: 'approval_queue' | 'document_detail' | 'timesheets' | 'numbering_requests';
+  targetAction:
+    | 'approval_queue'
+    | 'document_detail'
+    | 'timesheets'
+    | 'numbering_requests'
+    | 'review_dokumen'
+    | 'socialization';
   eventType?: WorkflowEventType;
   createdAt?: string;
   isEventLog?: boolean;
