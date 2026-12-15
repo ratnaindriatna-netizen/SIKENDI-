@@ -4,8 +4,8 @@ import type {
   HospitalUnit,
   LifecycleStage,
   WorkflowSubStatus,
-} from '../types/qr';
-import rawRecordsJson from './mhknPenomoranRecords.json';
+} from '../types/qr.ts';
+import rawRecordsJson from './mhknPenomoranRecords.json' with { type: 'json' };
 
 export interface MhknPenomoranRecord {
   rowNo: string;
