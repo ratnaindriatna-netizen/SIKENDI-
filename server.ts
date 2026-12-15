@@ -12,6 +12,7 @@ import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import {
   INCOMPLETE_REVIEW_ERROR_MESSAGE,
   validateDocumentForReview,
+  validateRevisionHistorySubmissionPolicy,
   type DocumentReviewCandidate,
 } from './src/utils/submissionValidation.ts';
 import type { DocumentCategory, UserRole } from './src/types/qr.ts';
@@ -449,6 +450,26 @@ async function createServer() {
           : undefined,
       spoData: rawDoc.spoData && typeof rawDoc.spoData === 'object' ? rawDoc.spoData : undefined,
     };
+
+    const incomingRevRows =
+      candidate.spoData?.revisionHistory ?? candidate.kebijakanData?.revisionHistory;
+    const existingRevRows = Array.isArray(req.body?.existingRevisionHistory)
+      ? (req.body.existingRevisionHistory as Array<{ id?: string; docNumber?: string }>)
+      : undefined;
+    const revPolicy = validateRevisionHistorySubmissionPolicy({
+      actorRole,
+      isNewSubmission,
+      incomingRows: incomingRevRows,
+      existingRows: existingRevRows,
+    });
+    if (!revPolicy.ok) {
+      return res.status(403).json({
+        ok: false,
+        errorCode: revPolicy.errorCode,
+        message: revPolicy.message,
+        missingFields: [],
+      });
+    }
 
     const validation = validateDocumentForReview(candidate);
     if (!validation.ok) {

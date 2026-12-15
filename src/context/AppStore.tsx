@@ -84,7 +84,9 @@ import {
   canUploadSignedPackage,
   canViewDocument,
   createDefaultManualSignatures,
+  diffRevisionHistoryChanges,
   extractSequenceFromDocNumber,
+  formatRevisionHistoryAuditDetails,
   getDocumentCategoryLabel,
   getDocumentWorkflowPolicy,
   getInitialSubmissionStage,
@@ -94,10 +96,13 @@ import {
   hasCompleteDraftFilePair,
   isDirekturUser,
   isDuplicateDocumentNumber,
+  isOfficialRevisionDocNumber,
   isValidNotulenPdfFileName,
   migrateLegacyStage,
   normalizeUserRole,
+  validateAndSanitizeRevisionHistory,
   validateStageTransition,
+  type RevisionHistoryFieldChange,
 } from '../utils/documentLogic';
 import {
   INCOMPLETE_REVIEW_ERROR_MESSAGE,
@@ -351,9 +356,10 @@ interface AppStoreValue {
           | 'relatedUnits'
           | 'references'
           | 'relatedDocuments'
+          | 'revisionHistory'
         >
       >;
-      kebijakanPatch?: Partial<Omit<KebijakanDocumentData, 'docNumber' | 'revisionNumber' | 'revisionHistory'>>;
+      kebijakanPatch?: Partial<Omit<KebijakanDocumentData, 'docNumber' | 'revisionNumber'>>;
       wordFileName?: string;
       wordFileBase64?: string;
       pdfFileName?: string;
@@ -428,9 +434,10 @@ interface AppStoreValue {
           | 'relatedUnits'
           | 'references'
           | 'relatedDocuments'
+          | 'revisionHistory'
         >
       >;
-      kebijakanPatch?: Partial<Omit<KebijakanDocumentData, 'docNumber' | 'revisionNumber' | 'revisionHistory'>>;
+      kebijakanPatch?: Partial<Omit<KebijakanDocumentData, 'docNumber' | 'revisionNumber'>>;
       wordFileName?: string;
       wordFileBase64?: string;
       pdfFileName?: string;
@@ -1847,31 +1854,60 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           ? `v${Number.parseInt(cleanRevNum, 10) + 1}.0`
           : 'v1.0';
 
-      // Enforce Admin-QR-only Nomor Dokumen & Riwayat Perubahan for both SPO & Kebijakan
-      const sanitizedSpoData = input.spoData
-        ? {
-            ...input.spoData,
-            docNumber,
-            revisionHistory: canManageRevisionHistory(currentUser)
-              ? input.spoData.revisionHistory
-              : [],
-          }
-        : undefined;
+      // Enforce column/row RBAC on Tabel Riwayat Perubahan for both SPO & Kebijakan
+      let initialRevisionChanges: RevisionHistoryFieldChange[] = [];
+      let sanitizedSpoData: SpoDocumentData | undefined;
+      if (input.spoData) {
+        const revCheck = validateAndSanitizeRevisionHistory({
+          actor: currentUser,
+          unit: input.unit,
+          existingRows: [],
+          incomingRows: input.spoData.revisionHistory,
+        });
+        if (!revCheck.ok) {
+          addToast({
+            type: 'warning',
+            title: 'Akses Tabel Riwayat Perubahan Ditolak',
+            description: revCheck.error,
+          });
+          return { ok: false, error: revCheck.error };
+        }
+        initialRevisionChanges = revCheck.changes;
+        sanitizedSpoData = {
+          ...input.spoData,
+          docNumber,
+          revisionHistory: revCheck.rows,
+        };
+      }
 
-      const sanitizedKebijakanData = input.kebijakanData
-        ? {
-            ...input.kebijakanData,
-            docNumber,
-            includeUnitCodeTable: false,
-            includeCodeReferenceTable: false,
-            revisionNumber: canManageDocNumber(currentUser)
-              ? input.kebijakanData.revisionNumber || '00'
-              : '00',
-            revisionHistory: canManageRevisionHistory(currentUser)
-              ? input.kebijakanData.revisionHistory
-              : [],
-          }
-        : undefined;
+      let sanitizedKebijakanData: KebijakanDocumentData | undefined;
+      if (input.kebijakanData) {
+        const revCheck = validateAndSanitizeRevisionHistory({
+          actor: currentUser,
+          unit: input.unit,
+          existingRows: [],
+          incomingRows: input.kebijakanData.revisionHistory,
+        });
+        if (!revCheck.ok) {
+          addToast({
+            type: 'warning',
+            title: 'Akses Tabel Riwayat Perubahan Ditolak',
+            description: revCheck.error,
+          });
+          return { ok: false, error: revCheck.error };
+        }
+        initialRevisionChanges = revCheck.changes;
+        sanitizedKebijakanData = {
+          ...input.kebijakanData,
+          docNumber,
+          includeUnitCodeTable: false,
+          includeCodeReferenceTable: false,
+          revisionNumber: canManageDocNumber(currentUser)
+            ? input.kebijakanData.revisionNumber || '00'
+            : '00',
+          revisionHistory: revCheck.rows,
+        };
+      }
 
       const stageDestinationLabel = isDraft
         ? 'Draft Unit'
@@ -2037,10 +2073,31 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           })
         : null;
 
+      const revisionAuditEntry =
+        initialRevisionChanges.length > 0
+          ? makeAuditEntry({
+              doc: newDoc,
+              actor: currentUser,
+              action: 'edit',
+              timestamp: nowLabel,
+              previousStatus: 'Riwayat Perubahan (Awal)',
+              newStatus: `${initialRevisionChanges.length} Kolom Diisi`,
+              details: formatRevisionHistoryAuditDetails(
+                currentUser,
+                initialRevisionChanges,
+                nowLabel
+              ),
+            })
+          : null;
+
       setState((prev) => ({
         ...prev,
         documents: [newDoc, ...prev.documents],
-        auditLogs: [auditEntry, ...prev.auditLogs].slice(0, 300),
+        auditLogs: [
+          ...(revisionAuditEntry ? [revisionAuditEntry] : []),
+          auditEntry,
+          ...prev.auditLogs,
+        ].slice(0, 300),
         workflowNotifications: newNotif
           ? [newNotif, ...prev.workflowNotifications].slice(0, 80)
           : prev.workflowNotifications,
@@ -2766,14 +2823,31 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         : undefined;
       let nextPdfBase64 = payload.pdfFileBase64 ?? target.pdfFileBase64;
 
+      let revisionHistoryChanges: RevisionHistoryFieldChange[] = [];
+
       if (target.spoData && payload.spoPatch) {
+        const revCheck = validateAndSanitizeRevisionHistory({
+          actor: currentUser,
+          unit: target.unit,
+          existingRows: target.spoData.revisionHistory,
+          incomingRows: payload.spoPatch.revisionHistory,
+        });
+        if (!revCheck.ok) {
+          addToast({
+            type: 'warning',
+            title: 'Akses Tabel Riwayat Perubahan Ditolak',
+            description: revCheck.error,
+          });
+          return { ok: false, error: revCheck.error };
+        }
+        revisionHistoryChanges = revCheck.changes;
         nextSpoData = {
           ...target.spoData,
           ...payload.spoPatch,
           title: resolvedTitle,
           docNumber: target.spoData.docNumber,
           revisionNumber: target.spoData.revisionNumber,
-          revisionHistory: target.spoData.revisionHistory,
+          revisionHistory: revCheck.rows,
         };
         try {
           const [docxBlob, pdfDataUri] = await Promise.all([
@@ -2790,14 +2864,29 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           // Keep existing binaries if regeneration fails
         }
       } else if (target.kebijakanData && payload.kebijakanPatch) {
+        const revCheck = validateAndSanitizeRevisionHistory({
+          actor: currentUser,
+          unit: target.unit,
+          existingRows: target.kebijakanData.revisionHistory,
+          incomingRows: payload.kebijakanPatch.revisionHistory,
+        });
+        if (!revCheck.ok) {
+          addToast({
+            type: 'warning',
+            title: 'Akses Tabel Riwayat Perubahan Ditolak',
+            description: revCheck.error,
+          });
+          return { ok: false, error: revCheck.error };
+        }
+        revisionHistoryChanges = revCheck.changes;
         nextKebijakanData = {
           ...target.kebijakanData,
           ...payload.kebijakanPatch,
           title: resolvedTitle,
-          // Preserve official numbering, revision history, and QR-controlled approval dates
+          // Preserve official numbering and QR-controlled approval dates; enforce RBAC on revision history
           docNumber: target.kebijakanData.docNumber,
           revisionNumber: target.kebijakanData.revisionNumber,
-          revisionHistory: target.kebijakanData.revisionHistory,
+          revisionHistory: revCheck.rows,
           qrApprovalDate: target.kebijakanData.qrApprovalDate,
           approvalDates: target.kebijakanData.approvalDates,
           qrApprovalDateUpdatedBy: target.kebijakanData.qrApprovalDateUpdatedBy,
@@ -2867,6 +2956,22 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           newStatus: `Diperbarui ${roleLabel}`,
           details: `${roleLabel} (${currentUser.name}) menyunting dokumen & menambahkan catatan review: ${noteText}`,
         });
+        const revisionAuditEntry =
+          revisionHistoryChanges.length > 0
+            ? makeAuditEntry({
+                doc,
+                actor: currentUser,
+                action: 'edit',
+                timestamp: nowLabel,
+                previousStatus: 'Riwayat Perubahan',
+                newStatus: `${revisionHistoryChanges.length} Perubahan Kolom`,
+                details: formatRevisionHistoryAuditDetails(
+                  currentUser,
+                  revisionHistoryChanges,
+                  nowLabel
+                ),
+              })
+            : null;
 
         return {
           ...prev,
@@ -2912,7 +3017,11 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                 }
               : d
           ),
-          auditLogs: [auditEntry, ...prev.auditLogs].slice(0, 300),
+          auditLogs: [
+            ...(revisionAuditEntry ? [revisionAuditEntry] : []),
+            auditEntry,
+            ...prev.auditLogs,
+          ].slice(0, 300),
         };
       });
 
@@ -2961,6 +3070,11 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         target.kebijakanData?.revisionHistory ??
         [];
 
+      const prevRevRows =
+        target.spoData?.revisionHistory ??
+        target.kebijakanData?.revisionHistory ??
+        [];
+
       let nextSpoData: SpoDocumentData | undefined = target.spoData
         ? {
             ...target.spoData,
@@ -2968,7 +3082,9 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             revisionNumber: nextRevNum,
             revisionHistory: nextRevHistory.map((row) => ({
               ...row,
-              docNumber: row.docNumber.trim() || cleanNumber,
+              docNumber: isOfficialRevisionDocNumber(row.docNumber)
+                ? row.docNumber.trim()
+                : cleanNumber,
             })),
           }
         : undefined;
@@ -2980,10 +3096,17 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             revisionNumber: nextRevNum,
             revisionHistory: nextRevHistory.map((row) => ({
               ...row,
-              docNumber: row.docNumber.trim() || cleanNumber,
+              docNumber: isOfficialRevisionDocNumber(row.docNumber)
+                ? row.docNumber.trim()
+                : cleanNumber,
             })),
           }
         : undefined;
+
+      const revisionHistoryChanges = diffRevisionHistoryChanges(
+        prevRevRows,
+        nextSpoData?.revisionHistory ?? nextKebijakanData?.revisionHistory ?? []
+      );
 
       let nextWordName = target.wordFileName;
       let nextWordBase64 = target.wordFileBase64;
@@ -3064,6 +3187,22 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           newStatus: cleanNumber,
           details: `Admin QR menetapkan Nomor Dokumen resmi "${cleanNumber}", Nomor Revisi "${nextRevNum}", dan memperbarui Tabel Riwayat Perubahan (${nextRevHistory.length} baris).`,
         });
+        const revisionAuditEntry =
+          revisionHistoryChanges.length > 0
+            ? makeAuditEntry({
+                doc: { ...doc, docNumber: cleanNumber },
+                actor: currentUser,
+                action: 'edit',
+                timestamp: nowLabel,
+                previousStatus: 'Riwayat Perubahan',
+                newStatus: `${revisionHistoryChanges.length} Perubahan Kolom`,
+                details: formatRevisionHistoryAuditDetails(
+                  currentUser,
+                  revisionHistoryChanges,
+                  nowLabel
+                ),
+              })
+            : null;
 
         return {
           ...prev,
@@ -3093,7 +3232,11 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                 }
               : d
           ),
-          auditLogs: [auditEntry, ...prev.auditLogs].slice(0, 300),
+          auditLogs: [
+            ...(revisionAuditEntry ? [revisionAuditEntry] : []),
+            auditEntry,
+            ...prev.auditLogs,
+          ].slice(0, 300),
         };
       });
 
@@ -3179,11 +3322,31 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         : undefined;
       let nextPdfBase64 = payload.pdfFileBase64 ?? target.pdfFileBase64;
 
+      let revisionHistoryChanges: RevisionHistoryFieldChange[] = [];
+
       if (target.spoData && payload.spoPatch) {
+        const revCheck = validateAndSanitizeRevisionHistory({
+          actor: currentUser,
+          unit: target.unit,
+          existingRows: target.spoData.revisionHistory,
+          incomingRows: payload.spoPatch.revisionHistory,
+        });
+        if (!revCheck.ok) {
+          addToast({
+            type: 'warning',
+            title: 'Akses Tabel Riwayat Perubahan Ditolak',
+            description: revCheck.error,
+          });
+          return { ok: false, error: revCheck.error };
+        }
+        revisionHistoryChanges = revCheck.changes;
         nextSpoData = {
           ...target.spoData,
           ...payload.spoPatch,
           title: resolvedTitle,
+          docNumber: target.spoData.docNumber,
+          revisionNumber: target.spoData.revisionNumber,
+          revisionHistory: revCheck.rows,
         };
         if (!payload.wordFileBase64 || !payload.pdfFileBase64) {
           try {
@@ -3206,16 +3369,31 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           }
         }
       } else if (target.kebijakanData && payload.kebijakanPatch) {
+        const revCheck = validateAndSanitizeRevisionHistory({
+          actor: currentUser,
+          unit: target.unit,
+          existingRows: target.kebijakanData.revisionHistory,
+          incomingRows: payload.kebijakanPatch.revisionHistory,
+        });
+        if (!revCheck.ok) {
+          addToast({
+            type: 'warning',
+            title: 'Akses Tabel Riwayat Perubahan Ditolak',
+            description: revCheck.error,
+          });
+          return { ok: false, error: revCheck.error };
+        }
+        revisionHistoryChanges = revCheck.changes;
         nextKebijakanData = {
           ...target.kebijakanData,
           ...payload.kebijakanPatch,
           title: resolvedTitle,
           includeUnitCodeTable: false,
           includeCodeReferenceTable: false,
-          // Keep Admin QR controlled numbering, revision history & approval dates intact
+          // Keep Admin QR controlled numbering & approval dates intact; enforce RBAC on revision history
           docNumber: target.kebijakanData.docNumber,
           revisionNumber: target.kebijakanData.revisionNumber,
-          revisionHistory: target.kebijakanData.revisionHistory,
+          revisionHistory: revCheck.rows,
           qrApprovalDate: target.kebijakanData.qrApprovalDate,
           approvalDates: target.kebijakanData.approvalDates,
           qrApprovalDateUpdatedBy: target.kebijakanData.qrApprovalDateUpdatedBy,
@@ -3393,6 +3571,22 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             : 'Revisi Tersimpan',
           details: `${currentUser.name} memperbaiki dokumen (${doc.version}) — ${noteText}`,
         });
+        const revisionAuditEntry =
+          revisionHistoryChanges.length > 0
+            ? makeAuditEntry({
+                doc,
+                actor: currentUser,
+                action: 'edit',
+                timestamp: nowLabel,
+                previousStatus: 'Riwayat Perubahan',
+                newStatus: `${revisionHistoryChanges.length} Perubahan Kolom`,
+                details: formatRevisionHistoryAuditDetails(
+                  currentUser,
+                  revisionHistoryChanges,
+                  nowLabel
+                ),
+              })
+            : null;
 
         const notif = payload.resubmitAfterSave
           ? makeWorkflowEvent({
@@ -3491,7 +3685,11 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                 }
               : d
           ),
-          auditLogs: [auditEntry, ...prev.auditLogs].slice(0, 300),
+          auditLogs: [
+            ...(revisionAuditEntry ? [revisionAuditEntry] : []),
+            auditEntry,
+            ...prev.auditLogs,
+          ].slice(0, 300),
           workflowNotifications: notif
             ? [notif, ...prev.workflowNotifications].slice(0, 80)
             : prev.workflowNotifications,
@@ -3595,6 +3793,12 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         : undefined;
       let nextPdfBase64 = payload.pdfFileBase64 ?? target.pdfFileBase64;
 
+      const prevRevRows =
+        target.spoData?.revisionHistory ??
+        target.kebijakanData?.revisionHistory ??
+        [];
+      let revisionHistoryChanges: RevisionHistoryFieldChange[] = [];
+
       if (target.spoData) {
         nextSpoData = {
           ...target.spoData,
@@ -3604,9 +3808,15 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           revisionNumber: nextRevNum,
           revisionHistory: nextRevHistory.map((row) => ({
             ...row,
-            docNumber: row.docNumber.trim() || cleanNumber,
+            docNumber: isOfficialRevisionDocNumber(row.docNumber)
+              ? row.docNumber.trim()
+              : cleanNumber,
           })),
         };
+        revisionHistoryChanges = diffRevisionHistoryChanges(
+          prevRevRows,
+          nextSpoData.revisionHistory
+        );
         if (!payload.wordFileBase64 || !payload.pdfFileBase64) {
           try {
             const [docxBlob, pdfDataUri] = await Promise.all([
@@ -3641,7 +3851,9 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           includeCodeReferenceTable: false,
           revisionHistory: nextRevHistory.map((row) => ({
             ...row,
-            docNumber: row.docNumber.trim() || cleanNumber,
+            docNumber: isOfficialRevisionDocNumber(row.docNumber)
+              ? row.docNumber.trim()
+              : cleanNumber,
           })),
           ...(hasQrDatePatch
             ? {
@@ -3650,6 +3862,10 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               }
             : {}),
         };
+        revisionHistoryChanges = diffRevisionHistoryChanges(
+          prevRevRows,
+          nextKebijakanData.revisionHistory
+        );
         if (!payload.wordFileBase64 || !payload.pdfFileBase64) {
           try {
             const [docxBlob, pdfDataUri] = await Promise.all([
@@ -3742,6 +3958,22 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           newStatus: cleanNumber,
           details: `Admin QR menyunting dokumen (${doc.category}) di Tahap Review QR: ${noteText}`,
         });
+        const revisionAuditEntry =
+          revisionHistoryChanges.length > 0
+            ? makeAuditEntry({
+                doc: { ...doc, docNumber: cleanNumber },
+                actor: currentUser,
+                action: 'edit',
+                timestamp: nowLabel,
+                previousStatus: 'Riwayat Perubahan',
+                newStatus: `${revisionHistoryChanges.length} Perubahan Kolom`,
+                details: formatRevisionHistoryAuditDetails(
+                  currentUser,
+                  revisionHistoryChanges,
+                  nowLabel
+                ),
+              })
+            : null;
 
         const archiveEntry: DocumentFileRevision | null =
           prevWordVaultKey || prevPdfVaultKey
@@ -3811,7 +4043,11 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                 }
               : d
           ),
-          auditLogs: [auditEntry, ...prev.auditLogs].slice(0, 300),
+          auditLogs: [
+            ...(revisionAuditEntry ? [revisionAuditEntry] : []),
+            auditEntry,
+            ...prev.auditLogs,
+          ].slice(0, 300),
         };
       });
 

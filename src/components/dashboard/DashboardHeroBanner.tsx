@@ -13,6 +13,13 @@ interface PeriodConfig {
   overlayClassName: string;
 }
 
+export const WIB_GREETING_TAGLINES: Record<WibDayPeriod, string> = {
+  pagi: 'Semoga hari ini berjalan lancar dan penuh semangat',
+  siang: 'Tetap semangat, jangan lupa istirahat sejenak',
+  sore: 'Terima kasih atas kerja keras Anda hari ini',
+  malam: 'Selamat beristirahat, terima kasih atas dedikasi Anda',
+};
+
 function getWibPeriodConfig(serverNow: Date): PeriodConfig {
   const { hour } = getWibParts(serverNow);
 
@@ -20,7 +27,7 @@ function getWibPeriodConfig(serverNow: Date): PeriodConfig {
     return {
       period: 'pagi',
       greeting: 'Selamat pagi',
-      tagline: 'Semoga hari ini berjalan dengan baik',
+      tagline: WIB_GREETING_TAGLINES.pagi,
       ariaLabel: 'Ilustrasi matahari pagi dengan awan lembut',
       overlayClassName:
         'bg-[radial-gradient(circle_at_8%_48%,rgba(254,240,138,0.14)_0%,rgba(255,255,255,0.03)_36%,transparent_66%)]',
@@ -31,7 +38,7 @@ function getWibPeriodConfig(serverNow: Date): PeriodConfig {
     return {
       period: 'siang',
       greeting: 'Selamat siang',
-      tagline: 'Tetap semangat, jangan lupa istirahat',
+      tagline: WIB_GREETING_TAGLINES.siang,
       ariaLabel: 'Ilustrasi matahari cerah di siang hari',
       overlayClassName:
         'bg-[radial-gradient(circle_at_10%_46%,rgba(224,242,254,0.14)_0%,rgba(186,230,253,0.04)_38%,transparent_66%)]',
@@ -42,7 +49,7 @@ function getWibPeriodConfig(serverNow: Date): PeriodConfig {
     return {
       period: 'sore',
       greeting: 'Selamat sore',
-      tagline: 'Terima kasih atas kerja keras hari ini',
+      tagline: WIB_GREETING_TAGLINES.sore,
       ariaLabel: 'Ilustrasi matahari terbenam di sore hari',
       overlayClassName:
         'bg-[linear-gradient(120deg,rgba(251,146,60,0.18)_0%,rgba(234,88,12,0.08)_38%,transparent_64%)]',
@@ -52,7 +59,7 @@ function getWibPeriodConfig(serverNow: Date): PeriodConfig {
   return {
     period: 'malam',
     greeting: 'Selamat malam',
-    tagline: 'Selamat beristirahat, semoga lancar',
+    tagline: WIB_GREETING_TAGLINES.malam,
     ariaLabel: 'Ilustrasi bulan sabit dan bintang di malam hari',
     overlayClassName:
       'bg-[linear-gradient(120deg,rgba(15,23,42,0.34)_0%,rgba(30,41,59,0.20)_48%,rgba(15,23,42,0.10)_100%)]',

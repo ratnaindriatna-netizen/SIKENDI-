@@ -586,10 +586,122 @@ const SERVER_POLICY_ERROR_CODES = new Set([
   'FORBIDDEN_ACTOR',
   'DIREKTUR_READONLY',
   'FORBIDDEN_UNIT',
+  'FORBIDDEN_DOC_NUMBER_EDIT',
+  'FORBIDDEN_DOC_NUMBER_DELETE',
   'INVALID_STAGE',
   'INVALID_CATEGORY',
   'INVALID_PAYLOAD',
 ]);
+
+const NON_OFFICIAL_SUBMISSION_DOC_NUMBERS = new Set([
+  '',
+  '-',
+  '—',
+  'draft',
+  'menunggu penomoran qr',
+  'belum bernomor',
+  'belum bernomor (menunggu qr)',
+  'menunggu qr',
+  'pending',
+  'n/a',
+]);
+
+function isOfficialSubmissionDocNumber(value?: string | null): boolean {
+  const normalized = (value ?? '').trim();
+  if (!normalized) return false;
+  return !NON_OFFICIAL_SUBMISSION_DOC_NUMBERS.has(normalized.toLowerCase());
+}
+
+/**
+ * Shared server-side policy guard for Tabel Riwayat Perubahan:
+ * - Only Admin QR may assign, change, or clear official Nomor Dokumen values or delete numbered rows.
+ * - Kanit, Kadep, and Kadiv may edit Nomor Revisi and Isi Perubahan and add/delete unnumbered rows.
+ * - Direktur is strictly read-only.
+ */
+export function validateRevisionHistorySubmissionPolicy(params: {
+  actorRole: UserRole;
+  isNewSubmission?: boolean;
+  incomingRows?: Array<{ id?: string; docNumber?: string }>;
+  existingRows?: Array<{ id?: string; docNumber?: string }>;
+}): { ok: true } | { ok: false; errorCode: string; message: string } {
+  const { actorRole, isNewSubmission = false, incomingRows, existingRows } = params;
+  if (actorRole === 'admin_qr') {
+    return { ok: true };
+  }
+  if (actorRole === 'direktur') {
+    return {
+      ok: false,
+      errorCode: 'DIREKTUR_READONLY',
+      message: 'Akun Direktur hanya memiliki akses lihat dan unduh',
+    };
+  }
+  if (!Array.isArray(incomingRows)) {
+    return { ok: true };
+  }
+
+  if (isNewSubmission || !Array.isArray(existingRows)) {
+    if (isNewSubmission) {
+      for (const row of incomingRows) {
+        if (isOfficialSubmissionDocNumber(row?.docNumber)) {
+          return {
+            ok: false,
+            errorCode: 'FORBIDDEN_DOC_NUMBER_EDIT',
+            message:
+              'Kolom Nomor Dokumen pada Tabel Riwayat Perubahan hanya dapat diisi oleh Departemen QR.',
+          };
+        }
+      }
+    }
+    return { ok: true };
+  }
+
+  const existingById = new Map<string, { id?: string; docNumber?: string }>();
+  existingRows.forEach((row) => {
+    if (row?.id) existingById.set(row.id, row);
+  });
+  const incomingIds = new Set(incomingRows.map((row) => row?.id).filter(Boolean));
+
+  for (const prevRow of existingRows) {
+    if (isOfficialSubmissionDocNumber(prevRow?.docNumber)) {
+      const preserved = prevRow.id
+        ? incomingIds.has(prevRow.id)
+        : incomingRows.some(
+            (r) => (r?.docNumber ?? '').trim() === (prevRow.docNumber ?? '').trim()
+          );
+      if (!preserved) {
+        return {
+          ok: false,
+          errorCode: 'FORBIDDEN_DOC_NUMBER_DELETE',
+          message:
+            'Baris Riwayat Perubahan yang sudah bernomor resmi tidak dapat dihapus selain oleh Departemen QR.',
+        };
+      }
+    }
+  }
+
+  for (const row of incomingRows) {
+    const prevRow = row?.id ? existingById.get(row.id) : undefined;
+    if (prevRow && isOfficialSubmissionDocNumber(prevRow.docNumber)) {
+      if ((row?.docNumber ?? '').trim() !== (prevRow.docNumber ?? '').trim()) {
+        return {
+          ok: false,
+          errorCode: 'FORBIDDEN_DOC_NUMBER_EDIT',
+          message:
+            'Kolom Nomor Dokumen pada Tabel Riwayat Perubahan hanya dapat diisi atau diubah oleh Departemen QR.',
+        };
+      }
+    } else if (isOfficialSubmissionDocNumber(row?.docNumber)) {
+      return {
+        ok: false,
+        errorCode: 'FORBIDDEN_DOC_NUMBER_EDIT',
+        message:
+          'Kolom Nomor Dokumen pada Tabel Riwayat Perubahan hanya dapat diisi oleh Departemen QR.',
+      };
+    }
+  }
+
+  return { ok: true };
+}
 
 /**
  * Calls the backend validation endpoint (`POST /api/documents/validate-submission`)
@@ -605,6 +717,20 @@ export async function validateDocumentSubmissionOnServer(
   const localResult = validateDocumentForReview(doc);
   if (!localResult.ok) {
     return localResult;
+  }
+  const incomingRevRows =
+    doc.spoData?.revisionHistory ?? doc.kebijakanData?.revisionHistory;
+  const revPolicyCheck = validateRevisionHistorySubmissionPolicy({
+    actorRole: actor.role,
+    isNewSubmission: Boolean(options?.isNewSubmission),
+    incomingRows: incomingRevRows,
+  });
+  if (!revPolicyCheck.ok) {
+    return {
+      ok: false,
+      message: revPolicyCheck.message,
+      missingFields: [],
+    };
   }
 
   if (typeof window === 'undefined' || typeof fetch === 'undefined') {

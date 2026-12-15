@@ -27,11 +27,18 @@ import type {
 } from '../../types/qr';
 import {
   PENDING_DOC_NUMBER_LABEL,
+  REVISION_DOC_NUMBER_LOCKED_TOOLTIP,
+  REVISION_DOC_NUMBER_PLACEHOLDER,
+  REVISION_ROW_DELETE_LOCKED_TOOLTIP,
   buildTitleSyncedFileName,
   canApproveForUnit,
+  canDeleteRevisionRow,
+  canEditRevisionContent,
+  canEditRevisionDocNumber,
   canManageDocNumber,
   getInitialSubmissionStage,
   getNextDocumentNumber,
+  isOfficialRevisionDocNumber,
 } from '../../utils/documentLogic';
 import {
   blobToBase64DataUrl,
@@ -119,6 +126,9 @@ export const SpoBuilderForm: React.FC<SpoBuilderFormProps> = ({
   const isEditMode = mode === 'edit' && Boolean(initialDocument);
   const initSpo = initialDocument?.spoData;
   const isAdminQr = canManageDocNumber(currentUser);
+  const unit: HospitalUnit = initialDocument?.unit ?? selectedUnit ?? currentUser?.unit ?? 'IGD';
+  const canEditRevDocNumber = canEditRevisionDocNumber(currentUser);
+  const canEditRevContent = canEditRevisionContent(currentUser, unit);
   const initialStage = currentUser ? getInitialSubmissionStage(currentUser) : 'kadep_review';
   const submitTargetLabel =
     initialStage === 'qr_review'
@@ -126,8 +136,8 @@ export const SpoBuilderForm: React.FC<SpoBuilderFormProps> = ({
       : initialStage === 'kadiv_review'
       ? 'Ajukan Persetujuan Kadiv'
       : 'Ajukan Persetujuan Kadep';
-  const unit: HospitalUnit = initialDocument?.unit ?? selectedUnit ?? currentUser?.unit ?? 'IGD';
   const today = getWibDateKey(getServerSyncedNow());
+  const [revisionLockTip, setRevisionLockTip] = useState<string | null>(null);
 
   const unitApprover = useMemo(
     () =>
@@ -347,10 +357,13 @@ export const SpoBuilderForm: React.FC<SpoBuilderFormProps> = ({
     ? revisionNumber.trim() || '00'
     : initSpo?.revisionNumber || '00';
 
-  // D. Riwayat Perubahan (Revisi 3: Strictly managed by Admin QR)
+  // D. Riwayat Perubahan: Nomor Dokumen khusus Admin QR; Nomor Revisi & Isi Perubahan bisa diisi Kanit/Kadep/Kadiv/Admin QR
   const [revisionHistory, setRevisionHistory] = useState<SpoRevisionRow[]>(
     initSpo?.revisionHistory && initSpo.revisionHistory.length > 0
-      ? initSpo.revisionHistory
+      ? initSpo.revisionHistory.map((row) => ({
+          ...row,
+          docNumber: isOfficialRevisionDocNumber(row.docNumber) ? row.docNumber.trim() : '',
+        }))
       : [
           {
             id: 'rev-row-1',
@@ -383,8 +396,12 @@ export const SpoBuilderForm: React.FC<SpoBuilderFormProps> = ({
       relatedDocuments: relatedDocuments.trim() || 'Nil',
       revisionHistory: revisionHistory.map((row) => ({
         ...row,
-        docNumber: row.docNumber.trim() || displayDocNumber,
-        revisionNumber: isAdminQr ? row.revisionNumber || '00' : '00',
+        docNumber: isOfficialRevisionDocNumber(row.docNumber)
+          ? row.docNumber.trim()
+          : canEditRevDocNumber && isOfficialRevisionDocNumber(displayDocNumber)
+          ? displayDocNumber
+          : '',
+        revisionNumber: row.revisionNumber || '00',
       })),
     }),
     [
@@ -410,7 +427,7 @@ export const SpoBuilderForm: React.FC<SpoBuilderFormProps> = ({
       references,
       relatedDocuments,
       revisionHistory,
-      isAdminQr,
+      canEditRevDocNumber,
     ]
   );
 
@@ -450,12 +467,14 @@ export const SpoBuilderForm: React.FC<SpoBuilderFormProps> = ({
   }, [activeStep, previewMode, spoData]);
 
   const addRevisionRow = () => {
-    if (!isAdminQr) return;
+    if (!canEditRevContent) return;
     setRevisionHistory((prev) => [
       ...prev,
       {
         id: `rev-row-${Date.now()}`,
-        docNumber: displayDocNumber,
+        docNumber: canEditRevDocNumber && isOfficialRevisionDocNumber(displayDocNumber)
+          ? displayDocNumber
+          : '',
         revisionNumber: String(prev.length).padStart(2, '0'),
         changeSummary: '',
       },
@@ -463,15 +482,23 @@ export const SpoBuilderForm: React.FC<SpoBuilderFormProps> = ({
   };
 
   const updateRevisionRow = (id: string, field: keyof Omit<SpoRevisionRow, 'id'>, value: string) => {
-    if (!isAdminQr) return;
+    if (field === 'docNumber' && !canEditRevDocNumber) return;
+    if (!canEditRevContent) return;
     setRevisionHistory((prev) =>
       prev.map((row) => (row.id === id ? { ...row, [field]: value } : row))
     );
   };
 
   const removeRevisionRow = (id: string) => {
-    if (!isAdminQr) return;
-    setRevisionHistory((prev) => (prev.length <= 1 ? prev : prev.filter((row) => row.id !== id)));
+    if (!canEditRevContent) return;
+    setRevisionHistory((prev) => {
+      const targetRow = prev.find((row) => row.id === id);
+      if (!targetRow) return prev;
+      if (!canDeleteRevisionRow(currentUser, targetRow, prev.length, unit)) {
+        return prev;
+      }
+      return prev.filter((row) => row.id !== id);
+    });
   };
 
   // Validation is enforced via shared validateSpoFormForReview + backend endpoint on submission.
@@ -593,16 +620,16 @@ export const SpoBuilderForm: React.FC<SpoBuilderFormProps> = ({
         title: rawTitle ? normalizedTitle : '',
         docNumber: isAdminQr ? displayDocNumber : PENDING_DOC_NUMBER_LABEL,
         revisionNumber: isAdminQr ? effectiveRevisionNumber : '00',
-        revisionHistory: isAdminQr
-          ? spoData.revisionHistory
-          : [
-              {
-                id: 'rev-init',
-                docNumber: PENDING_DOC_NUMBER_LABEL,
-                revisionNumber: '00',
-                changeSummary: 'Nil (Akan diisi & diverifikasi Admin QR pada tahap Review QR)',
-              },
-            ],
+        revisionHistory: canEditRevContent
+          ? spoData.revisionHistory.map((row) => ({
+              ...row,
+              docNumber: canEditRevDocNumber
+                ? isOfficialRevisionDocNumber(row.docNumber)
+                  ? row.docNumber.trim()
+                  : ''
+                : '',
+            }))
+          : [],
       };
 
       const syncedWordName = buildTitleSyncedFileName(normalizedTitle, undefined, '.docx');
@@ -769,7 +796,7 @@ export const SpoBuilderForm: React.FC<SpoBuilderFormProps> = ({
         tags: parsedTags,
         docNumber: isAdminQr ? displayDocNumber : undefined,
         revisionNumber: isAdminQr ? effectiveRevisionNumber : undefined,
-        revisionHistory: isAdminQr ? nextData.revisionHistory : undefined,
+        revisionHistory: canEditRevContent ? nextData.revisionHistory : undefined,
         spoData: nextData,
         editComment: editComment.trim(),
       });
@@ -1418,19 +1445,21 @@ export const SpoBuilderForm: React.FC<SpoBuilderFormProps> = ({
         </section>
       )}
 
-      {/* SECTION D: RIWAYAT PERUBAHAN (REVISI 3: ADMIN QR ONLY) */}
+      {/* SECTION D: RIWAYAT PERUBAHAN */}
       {activeStep === 'riwayat' && (
         <section className="glass-panel p-5 sm:p-6 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
             <div>
               <h3 className="text-base font-bold text-slate-900">D. Tabel Riwayat Perubahan</h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                {isAdminQr
+                {canEditRevDocNumber
                   ? 'Kelola baris riwayat perubahan resmi SPO sesuai pengendalian dokumen Departemen QR.'
-                  : 'Tabel Riwayat Perubahan merupakan area terkendali khusus Departemen QR (read-only bagi unit).'}
+                  : canEditRevContent
+                  ? 'Isi Nomor Revisi dan Isi Perubahan sesuai revisi dokumen. Kolom Nomor Dokumen diisi oleh Departemen QR.'
+                  : 'Tabel Riwayat Perubahan bersifat baca saja untuk peran Anda.'}
               </p>
             </div>
-            {isAdminQr ? (
+            {canEditRevContent ? (
               <button
                 type="button"
                 onClick={addRevisionRow}
@@ -1440,22 +1469,18 @@ export const SpoBuilderForm: React.FC<SpoBuilderFormProps> = ({
                 <span>Tambah Baris</span>
               </button>
             ) : (
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-[11px] font-semibold text-amber-800">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-100 px-3 py-1 text-[11px] font-semibold text-slate-600">
                 <Lock className="w-3.5 h-3.5" />
-                <span>Dikelola Khusus Admin QR</span>
+                <span>Mode Lihat Saja</span>
               </span>
             )}
           </div>
 
-          {!isAdminQr && (
+          {!canEditRevContent && (
             <div className="rounded-2xl border border-[#0065A4]/20 bg-[#F0F6FC]/85 px-4 py-3 flex items-start gap-2.5 text-xs text-slate-700">
               <ShieldCheck className="w-4 h-4 text-[#0065A4] shrink-0 mt-0.5" />
               <span>
-                Sesuai kebijakan pengendalian dokumen Mayapada Hospital Kuningan, pengisian{' '}
-                <strong>Nomor Dokumen</strong>, <strong>Nomor Revisi</strong>, dan{' '}
-                <strong>Tabel Riwayat Perubahan</strong> dilakukan oleh <strong>Admin QR</strong>{' '}
-                saat tahap <em>Review QR</em> agar penomoran dan jejak revisi rumah sakit tetap
-                konsisten dan akurat.
+                Akun Anda memiliki akses baca saja pada <strong>Tabel Riwayat Perubahan</strong>.
               </span>
             </div>
           )}
@@ -1471,80 +1496,151 @@ export const SpoBuilderForm: React.FC<SpoBuilderFormProps> = ({
                   <th className="py-2.5 px-3 w-48">Nomor Dokumen</th>
                   <th className="py-2.5 px-3 w-28 text-center">Nomor Revisi</th>
                   <th className="py-2.5 px-3">Isi Perubahan</th>
-                  {isAdminQr && <th className="py-2.5 px-3 w-14 text-center">Hapus</th>}
+                  {canEditRevContent && <th className="py-2.5 px-3 w-14 text-center">Hapus</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {revisionHistory.map((row, idx) => (
-                  <tr key={row.id}>
-                    <td className="py-2.5 px-3 text-center font-mono font-semibold text-slate-600">
-                      {idx + 1}
-                    </td>
-                    <td className="py-2 px-2">
-                      {isAdminQr ? (
-                        <input
-                          type="text"
-                          value={row.docNumber}
-                          onChange={(e) => updateRevisionRow(row.id, 'docNumber', e.target.value)}
-                          placeholder={displayDocNumber}
-                          className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 font-mono text-xs"
-                        />
-                      ) : (
-                        <span className="inline-block px-2 py-1 font-mono text-slate-500">
-                          {displayDocNumber}
-                        </span>
-                      )}
-                    </td>
-                    <td className="py-2 px-2 text-center">
-                      {isAdminQr ? (
-                        <input
-                          type="text"
-                          value={row.revisionNumber}
-                          onChange={(e) =>
-                            updateRevisionRow(row.id, 'revisionNumber', e.target.value)
-                          }
-                          placeholder="00"
-                          className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 font-mono text-xs text-center"
-                        />
-                      ) : (
-                        <span className="font-mono text-slate-500">00</span>
-                      )}
-                    </td>
-                    <td className="py-2 px-2">
-                      {isAdminQr ? (
-                        <input
-                          type="text"
-                          value={row.changeSummary}
-                          onChange={(e) =>
-                            updateRevisionRow(row.id, 'changeSummary', e.target.value)
-                          }
-                          placeholder="Uraikan ringkasan perubahan pada revisi ini..."
-                          className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs"
-                        />
-                      ) : (
-                        <span className="text-slate-500 italic">
-                          Nil (Diisi otomatis / diverifikasi oleh Admin QR)
-                        </span>
-                      )}
-                    </td>
-                    {isAdminQr && (
-                      <td className="py-2 px-2 text-center">
-                        <button
-                          type="button"
-                          disabled={revisionHistory.length <= 1}
-                          onClick={() => removeRevisionRow(row.id)}
-                          aria-label="Hapus baris riwayat"
-                          className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-35"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                {revisionHistory.map((row, idx) => {
+                  const hasOfficialDocNumber = isOfficialRevisionDocNumber(row.docNumber);
+                  const rowDeleteLockedByQr = !canEditRevDocNumber && hasOfficialDocNumber;
+                  const canDeleteThisRow = canDeleteRevisionRow(
+                    currentUser,
+                    row,
+                    revisionHistory.length,
+                    unit
+                  );
+                  return (
+                    <tr key={row.id}>
+                      <td className="py-2.5 px-3 text-center font-mono font-semibold text-slate-600">
+                        {idx + 1}
                       </td>
-                    )}
-                  </tr>
-                ))}
+                      <td className="py-2 px-2">
+                        {canEditRevDocNumber ? (
+                          <input
+                            type="text"
+                            value={row.docNumber}
+                            onChange={(e) => updateRevisionRow(row.id, 'docNumber', e.target.value)}
+                            placeholder={displayDocNumber}
+                            className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 font-mono text-xs"
+                          />
+                        ) : (
+                          <div
+                            className="relative"
+                            title={REVISION_DOC_NUMBER_LOCKED_TOOLTIP}
+                            onClick={() => setRevisionLockTip(REVISION_DOC_NUMBER_LOCKED_TOOLTIP)}
+                          >
+                            <input
+                              type="text"
+                              readOnly
+                              aria-readonly="true"
+                              aria-label={`Nomor Dokumen baris ${idx + 1} terkunci. ${REVISION_DOC_NUMBER_LOCKED_TOOLTIP}`}
+                              value={hasOfficialDocNumber ? row.docNumber : ''}
+                              placeholder={REVISION_DOC_NUMBER_PLACEHOLDER}
+                              title={REVISION_DOC_NUMBER_LOCKED_TOOLTIP}
+                              onFocus={() => setRevisionLockTip(REVISION_DOC_NUMBER_LOCKED_TOOLTIP)}
+                              onBlur={() => setRevisionLockTip(null)}
+                              onKeyDown={(e) => {
+                                if (e.key !== 'Tab' && !e.ctrlKey && !e.metaKey) {
+                                  e.preventDefault();
+                                }
+                              }}
+                              className="w-full rounded-lg border border-slate-200 bg-slate-100 pl-2.5 pr-7 py-1.5 font-mono text-xs text-slate-700 placeholder:text-slate-400 cursor-not-allowed focus:outline-none focus:ring-1 focus:ring-slate-300"
+                            />
+                            <Lock
+                              className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400"
+                              aria-hidden="true"
+                            />
+                          </div>
+                        )}
+                      </td>
+                      <td className="py-2 px-2 text-center">
+                        {canEditRevContent ? (
+                          <input
+                            type="text"
+                            value={row.revisionNumber}
+                            onChange={(e) =>
+                              updateRevisionRow(row.id, 'revisionNumber', e.target.value)
+                            }
+                            placeholder="00"
+                            className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 font-mono text-xs text-center"
+                          />
+                        ) : (
+                          <span className="font-mono text-slate-600">
+                            {row.revisionNumber || '00'}
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-2 px-2">
+                        {canEditRevContent ? (
+                          <input
+                            type="text"
+                            value={row.changeSummary}
+                            onChange={(e) =>
+                              updateRevisionRow(row.id, 'changeSummary', e.target.value)
+                            }
+                            placeholder="Uraikan ringkasan perubahan pada revisi ini..."
+                            className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs"
+                          />
+                        ) : (
+                          <span className="text-slate-600">
+                            {row.changeSummary || 'Nil'}
+                          </span>
+                        )}
+                      </td>
+                      {canEditRevContent && (
+                        <td className="py-2 px-2 text-center">
+                          <span
+                            className="inline-flex"
+                            title={
+                              rowDeleteLockedByQr
+                                ? REVISION_ROW_DELETE_LOCKED_TOOLTIP
+                                : revisionHistory.length <= 1
+                                ? 'Minimal 1 baris riwayat perubahan'
+                                : 'Hapus baris riwayat'
+                            }
+                            onClick={() => {
+                              if (rowDeleteLockedByQr) {
+                                setRevisionLockTip(REVISION_ROW_DELETE_LOCKED_TOOLTIP);
+                              }
+                            }}
+                          >
+                            <button
+                              type="button"
+                              disabled={!canDeleteThisRow}
+                              onClick={() => removeRevisionRow(row.id)}
+                              aria-label={
+                                rowDeleteLockedByQr
+                                  ? REVISION_ROW_DELETE_LOCKED_TOOLTIP
+                                  : 'Hapus baris riwayat'
+                              }
+                              title={
+                                rowDeleteLockedByQr
+                                  ? REVISION_ROW_DELETE_LOCKED_TOOLTIP
+                                  : 'Hapus baris riwayat'
+                              }
+                              className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-35 disabled:cursor-not-allowed"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </span>
+                        </td>
+                      )}
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </HorizontalScrollContainer>
+
+          {revisionLockTip && (
+            <div
+              role="status"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-800 px-3 py-1.5 text-[11px] font-medium text-white shadow-xs"
+            >
+              <Lock className="w-3 h-3 text-slate-300 shrink-0" />
+              <span>{revisionLockTip}</span>
+            </div>
+          )}
 
           <div className="flex items-center justify-between pt-2">
             <button
@@ -1892,7 +1988,9 @@ export const SpoBuilderForm: React.FC<SpoBuilderFormProps> = ({
                         {spoData.revisionHistory.map((row, idx) => (
                           <tr key={row.id}>
                             <td className="border border-black p-1.5 text-center">{idx + 1}</td>
-                            <td className="border border-black p-1.5 break-words">{row.docNumber}</td>
+                            <td className="border border-black p-1.5 break-words">
+                              {row.docNumber || REVISION_DOC_NUMBER_PLACEHOLDER}
+                            </td>
                             <td className="border border-black p-1.5 text-center">
                               {row.revisionNumber}
                             </td>

@@ -18,6 +18,7 @@ import type {
   QrTraining,
   ReleaseMilestoneItem,
   SmartSearchResponse,
+  SpoRevisionRow,
   UmandRecord,
   UnitMasterEntry,
   UserAccount,
@@ -36,6 +37,7 @@ import {
   compareTimestampsDesc,
   diffInWibCalendarDays,
   formatWibDateOnly,
+  formatWibDateTime,
   getWibDateKey,
   getWibParts,
   toSortableEpochMs,
@@ -645,9 +647,418 @@ export function canManageDocNumber(user: UserAccount | null | undefined): boolea
   return Boolean(user && user.active && user.role === 'admin_qr');
 }
 
-/** ONLY Admin QR may fill or edit Riwayat Perubahan (especially on Kebijakan & SPO) */
+/** ONLY Admin QR may fill or edit official document numbers in Riwayat Perubahan */
 export function canManageRevisionHistory(user: UserAccount | null | undefined): boolean {
   return Boolean(user && user.active && user.role === 'admin_qr');
+}
+
+export const REVISION_DOC_NUMBER_LOCKED_TOOLTIP =
+  'Penomoran diisi oleh Departemen QR';
+
+export const REVISION_DOC_NUMBER_PLACEHOLDER = 'Menunggu penomoran QR';
+
+export const REVISION_ROW_DELETE_LOCKED_TOOLTIP =
+  'Baris sudah bernomor, hubungi Departemen QR';
+
+const NON_OFFICIAL_DOC_NUMBER_VALUES = new Set([
+  '',
+  '-',
+  '—',
+  'draft',
+  'menunggu penomoran qr',
+  'belum bernomor',
+  'belum bernomor (menunggu qr)',
+  'menunggu qr',
+  'pending',
+  'n/a',
+]);
+
+/**
+ * Returns true if the given Nomor Dokumen value is an official document number
+ * assigned by Departemen QR (non-empty and not a placeholder label).
+ */
+export function isOfficialRevisionDocNumber(value?: string | null): boolean {
+  const normalized = (value ?? '').trim();
+  if (!normalized) return false;
+  return !NON_OFFICIAL_DOC_NUMBER_VALUES.has(normalized.toLowerCase());
+}
+
+/**
+ * ONLY Admin QR / Departemen QR may fill or edit the "Nomor Dokumen" column
+ * in Tabel Riwayat Perubahan.
+ */
+export function canEditRevisionDocNumber(
+  user: UserAccount | null | undefined
+): boolean {
+  return Boolean(
+    user &&
+      user.active &&
+      normalizeUserRole(user.role, user.positionLevel) === 'admin_qr'
+  );
+}
+
+/**
+ * Kanit, Kadept/Kadep, Kadiv (within their unit/department/division scope) and Admin QR
+ * may edit "Nomor Revisi" & "Isi Perubahan", add new rows, and delete unnumbered rows.
+ * Direktur remains strictly read-only.
+ */
+export function canEditRevisionContent(
+  user: UserAccount | null | undefined,
+  unit?: HospitalUnit,
+  availableUnits: HospitalUnit[] = HOSPITAL_UNITS
+): boolean {
+  if (!user || !user.active) return false;
+  const role = normalizeUserRole(user.role, user.positionLevel);
+  if (role === 'direktur') return false;
+  if (role === 'admin_qr') return true;
+  if (role === 'kanit' || role === 'kadep' || role === 'kadiv') {
+    if (!unit) return true;
+    return (
+      canInputForUnit(user, unit, availableUnits) ||
+      canApproveForUnit(user, unit)
+    );
+  }
+  return false;
+}
+
+/**
+ * Row deletion rule for Tabel Riwayat Perubahan:
+ * - At least 1 row must remain
+ * - Direktur cannot delete rows
+ * - Admin QR may delete any row (when totalRows > 1)
+ * - Kanit/Kadep/Kadiv may delete ONLY rows whose Nomor Dokumen is NOT yet officially filled by QR
+ */
+export function canDeleteRevisionRow(
+  user: UserAccount | null | undefined,
+  row: Pick<SpoRevisionRow, 'docNumber'>,
+  totalRows: number,
+  unit?: HospitalUnit,
+  availableUnits: HospitalUnit[] = HOSPITAL_UNITS
+): boolean {
+  if (totalRows <= 1) return false;
+  if (!canEditRevisionContent(user, unit, availableUnits)) return false;
+  if (canEditRevisionDocNumber(user)) return true;
+  return !isOfficialRevisionDocNumber(row.docNumber);
+}
+
+export type RevisionHistoryColumnName =
+  | 'Nomor Dokumen'
+  | 'Nomor Revisi'
+  | 'Isi Perubahan';
+
+export interface RevisionHistoryFieldChange {
+  rowIndex: number;
+  rowId: string;
+  column: RevisionHistoryColumnName;
+  changeKind: 'updated' | 'added' | 'removed';
+  oldValue: string;
+  newValue: string;
+}
+
+export function diffRevisionHistoryChanges(
+  previousRows: SpoRevisionRow[] = [],
+  nextRows: SpoRevisionRow[] = []
+): RevisionHistoryFieldChange[] {
+  const changes: RevisionHistoryFieldChange[] = [];
+  const prevById = new Map<string, SpoRevisionRow>();
+  previousRows.forEach((row) => {
+    if (row.id) prevById.set(row.id, row);
+  });
+  const nextById = new Map<string, SpoRevisionRow>();
+  nextRows.forEach((row) => {
+    if (row.id) nextById.set(row.id, row);
+  });
+
+  nextRows.forEach((nextRow, idx) => {
+    const matchedPrev = nextRow.id
+      ? prevById.get(nextRow.id)
+      : previousRows[idx];
+
+    const nextDoc = isOfficialRevisionDocNumber(nextRow.docNumber)
+      ? nextRow.docNumber.trim()
+      : '';
+    const nextRev = (nextRow.revisionNumber ?? '').trim();
+    const nextSummary = (nextRow.changeSummary ?? '').trim();
+
+    if (!matchedPrev) {
+      if (nextDoc) {
+        changes.push({
+          rowIndex: idx + 1,
+          rowId: nextRow.id,
+          column: 'Nomor Dokumen',
+          changeKind: 'added',
+          oldValue: '',
+          newValue: nextDoc,
+        });
+      }
+      if (nextRev) {
+        changes.push({
+          rowIndex: idx + 1,
+          rowId: nextRow.id,
+          column: 'Nomor Revisi',
+          changeKind: 'added',
+          oldValue: '',
+          newValue: nextRev,
+        });
+      }
+      if (nextSummary) {
+        changes.push({
+          rowIndex: idx + 1,
+          rowId: nextRow.id,
+          column: 'Isi Perubahan',
+          changeKind: 'added',
+          oldValue: '',
+          newValue: nextSummary,
+        });
+      }
+      return;
+    }
+
+    const prevDoc = isOfficialRevisionDocNumber(matchedPrev.docNumber)
+      ? matchedPrev.docNumber.trim()
+      : '';
+    const prevRev = (matchedPrev.revisionNumber ?? '').trim();
+    const prevSummary = (matchedPrev.changeSummary ?? '').trim();
+
+    if (prevDoc !== nextDoc) {
+      changes.push({
+        rowIndex: idx + 1,
+        rowId: nextRow.id,
+        column: 'Nomor Dokumen',
+        changeKind: 'updated',
+        oldValue: prevDoc,
+        newValue: nextDoc,
+      });
+    }
+    if (prevRev !== nextRev) {
+      changes.push({
+        rowIndex: idx + 1,
+        rowId: nextRow.id,
+        column: 'Nomor Revisi',
+        changeKind: 'updated',
+        oldValue: prevRev,
+        newValue: nextRev,
+      });
+    }
+    if (prevSummary !== nextSummary) {
+      changes.push({
+        rowIndex: idx + 1,
+        rowId: nextRow.id,
+        column: 'Isi Perubahan',
+        changeKind: 'updated',
+        oldValue: prevSummary,
+        newValue: nextSummary,
+      });
+    }
+  });
+
+  previousRows.forEach((prevRow, idx) => {
+    const stillExists = prevRow.id
+      ? nextById.has(prevRow.id)
+      : idx < nextRows.length;
+    if (!stillExists) {
+      const prevDoc = isOfficialRevisionDocNumber(prevRow.docNumber)
+        ? prevRow.docNumber.trim()
+        : '';
+      const prevRev = (prevRow.revisionNumber ?? '').trim();
+      const prevSummary = (prevRow.changeSummary ?? '').trim();
+      if (prevDoc) {
+        changes.push({
+          rowIndex: idx + 1,
+          rowId: prevRow.id,
+          column: 'Nomor Dokumen',
+          changeKind: 'removed',
+          oldValue: prevDoc,
+          newValue: '',
+        });
+      }
+      if (prevRev) {
+        changes.push({
+          rowIndex: idx + 1,
+          rowId: prevRow.id,
+          column: 'Nomor Revisi',
+          changeKind: 'removed',
+          oldValue: prevRev,
+          newValue: '',
+        });
+      }
+      if (prevSummary) {
+        changes.push({
+          rowIndex: idx + 1,
+          rowId: prevRow.id,
+          column: 'Isi Perubahan',
+          changeKind: 'removed',
+          oldValue: prevSummary,
+          newValue: '',
+        });
+      }
+    }
+  });
+
+  return changes;
+}
+
+export type RevisionHistoryValidationResult =
+  | {
+      ok: true;
+      rows: SpoRevisionRow[];
+      changes: RevisionHistoryFieldChange[];
+    }
+  | {
+      ok: false;
+      error: string;
+    };
+
+/**
+ * Enforces column-level and row-level RBAC on Tabel Riwayat Perubahan during save/submit:
+ * - Only Admin QR may set, change, or clear official Nomor Dokumen values or delete numbered rows.
+ * - Kanit/Kadep/Kadiv (in scope) may edit Nomor Revisi & Isi Perubahan, add unnumbered rows, and delete unnumbered rows.
+ * - Direktur and out-of-scope accounts cannot modify Tabel Riwayat Perubahan.
+ */
+export function validateAndSanitizeRevisionHistory(params: {
+  actor: UserAccount | null | undefined;
+  unit?: HospitalUnit;
+  existingRows?: SpoRevisionRow[];
+  incomingRows?: SpoRevisionRow[];
+  availableUnits?: HospitalUnit[];
+}): RevisionHistoryValidationResult {
+  const {
+    actor,
+    unit,
+    existingRows = [],
+    incomingRows,
+    availableUnits = HOSPITAL_UNITS,
+  } = params;
+
+  if (!incomingRows) {
+    return { ok: true, rows: existingRows, changes: [] };
+  }
+
+  const normalizedIncoming: SpoRevisionRow[] = incomingRows.map((row, idx) => ({
+    id: (row.id || `rev-${idx + 1}`).trim(),
+    docNumber: (row.docNumber ?? '').trim(),
+    revisionNumber: (row.revisionNumber ?? '').trim(),
+    changeSummary: (row.changeSummary ?? '').trim(),
+    ...(row.effectiveDate ? { effectiveDate: row.effectiveDate } : {}),
+  }));
+
+  if (!canEditRevisionContent(actor, unit, availableUnits)) {
+    const tentativeChanges = diffRevisionHistoryChanges(
+      existingRows,
+      normalizedIncoming
+    );
+    if (tentativeChanges.length === 0) {
+      return { ok: true, rows: existingRows, changes: [] };
+    }
+    return {
+      ok: false,
+      error:
+        'Akun Anda tidak memiliki hak akses untuk mengubah Tabel Riwayat Perubahan.',
+    };
+  }
+
+  if (canEditRevisionDocNumber(actor)) {
+    const qrSanitized = normalizedIncoming.map((row) => ({
+      ...row,
+      docNumber: isOfficialRevisionDocNumber(row.docNumber)
+        ? row.docNumber
+        : '',
+    }));
+    const changes = diffRevisionHistoryChanges(existingRows, qrSanitized);
+    return { ok: true, rows: qrSanitized, changes };
+  }
+
+  // Non-Admin QR (Kanit, Kadep, Kadiv within scope)
+  const existingById = new Map<string, SpoRevisionRow>();
+  existingRows.forEach((row) => {
+    if (row.id) existingById.set(row.id, row);
+  });
+  const incomingIds = new Set(normalizedIncoming.map((row) => row.id));
+
+  // Block deleting any row that already has an official QR-assigned docNumber
+  for (const prevRow of existingRows) {
+    if (isOfficialRevisionDocNumber(prevRow.docNumber)) {
+      const preserved = prevRow.id
+        ? incomingIds.has(prevRow.id)
+        : normalizedIncoming.some(
+            (r) => r.docNumber.trim() === prevRow.docNumber.trim()
+          );
+      if (!preserved) {
+        return {
+          ok: false,
+          error:
+            'Baris Riwayat Perubahan yang sudah bernomor resmi tidak dapat dihapus selain oleh Departemen QR.',
+        };
+      }
+    }
+  }
+
+  // Block setting, altering, or clearing any official docNumber
+  const sanitizedRows: SpoRevisionRow[] = [];
+  for (let idx = 0; idx < normalizedIncoming.length; idx += 1) {
+    const row = normalizedIncoming[idx];
+    const matchedPrev = existingById.get(row.id);
+
+    if (matchedPrev && isOfficialRevisionDocNumber(matchedPrev.docNumber)) {
+      const prevOfficial = matchedPrev.docNumber.trim();
+      const incomingOfficial = isOfficialRevisionDocNumber(row.docNumber)
+        ? row.docNumber.trim()
+        : '';
+      if (incomingOfficial !== prevOfficial) {
+        return {
+          ok: false,
+          error:
+            'Kolom Nomor Dokumen pada Tabel Riwayat Perubahan hanya dapat diisi atau diubah oleh Departemen QR.',
+        };
+      }
+      sanitizedRows.push({
+        ...row,
+        docNumber: prevOfficial,
+      });
+    } else {
+      if (isOfficialRevisionDocNumber(row.docNumber)) {
+        return {
+          ok: false,
+          error:
+            'Kolom Nomor Dokumen pada Tabel Riwayat Perubahan hanya dapat diisi oleh Departemen QR.',
+        };
+      }
+      sanitizedRows.push({
+        ...row,
+        docNumber: '',
+      });
+    }
+  }
+
+  const changes = diffRevisionHistoryChanges(existingRows, sanitizedRows);
+  return { ok: true, rows: sanitizedRows, changes };
+}
+
+/**
+ * Formats granular Tabel Riwayat Perubahan audit log details containing
+ * actor name, role, column name, old → new values, and WIB timestamp.
+ */
+export function formatRevisionHistoryAuditDetails(
+  actor: Pick<UserAccount, 'name' | 'role' | 'positionLevel'>,
+  changes: RevisionHistoryFieldChange[],
+  timestampIso: string
+): string {
+  const roleLabel = getRoleDisplayLabel(
+    normalizeUserRole(actor.role, actor.positionLevel)
+  );
+  const wibTime = formatWibDateTime(timestampIso);
+  const summaryParts = changes.map((ch) => {
+    const oldLabel = ch.oldValue ? `"${ch.oldValue}"` : '(kosong)';
+    const newLabel = ch.newValue ? `"${ch.newValue}"` : '(kosong)';
+    if (ch.changeKind === 'added') {
+      return `Baris #${ch.rowIndex} [${ch.column}]: ditambah ${newLabel}`;
+    }
+    if (ch.changeKind === 'removed') {
+      return `Baris #${ch.rowIndex} [${ch.column}]: dihapus (sebelumnya ${oldLabel})`;
+    }
+    return `Baris #${ch.rowIndex} [${ch.column}]: ${oldLabel} → ${newLabel}`;
+  });
+  return `Riwayat Perubahan diubah oleh ${actor.name} (${roleLabel}) pada ${wibTime} — ${summaryParts.join('; ')}`;
 }
 
 /** ONLY Admin QR may manage Master Data Units & Accounts */

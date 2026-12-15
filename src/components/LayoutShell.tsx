@@ -302,7 +302,7 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
           <MayapadaLogo variant="sidebar" />
         </div>
 
-        <nav aria-label="Menu Utama" className="relative z-10 shrink min-h-0 px-3 py-4 space-y-1.5 overflow-y-auto no-scrollbar">
+        <nav aria-label="Menu Utama" className="relative z-10 flex-1 px-3 py-4 space-y-1.5 overflow-y-auto no-scrollbar">
           <p className="px-3.5 pb-1 text-[11px] font-semibold tracking-wide text-slate-500">
             Portal Quality &amp; Risk
           </p>
@@ -347,7 +347,7 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
         </nav>
 
         {/* Bottom-Left Authenticated Profile Card (NO Quick Role Switcher!) */}
-        <div className="relative z-10 px-3 pt-3 pb-[112px] shrink-0 border-t border-white/70">
+        <div className="relative z-10 p-3 shrink-0 border-t border-white/70">
           <div className="rounded-[20px] bg-white/90 border border-white p-3.5 space-y-3 shadow-[0_6px_20px_rgba(11,58,117,0.08),inset_0_1px_1px_rgba(255,255,255,0.95)]">
             <div className="flex items-center gap-2.5 min-w-0">
               <div className="w-9 h-9 rounded-[14px] bg-gradient-to-br from-[#0B3A75] via-[#1F7BC4] to-[#14A3A0] flex items-center justify-center text-xs font-bold text-white shrink-0 font-mono shadow-sm">
@@ -433,7 +433,7 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
               </button>
             </div>
 
-            <nav aria-label="Menu Utama Mobile" className="relative z-10 shrink min-h-0 px-3 py-4 space-y-1.5 overflow-y-auto">
+            <nav aria-label="Menu Utama Mobile" className="relative z-10 flex-1 px-3 py-4 space-y-1.5 overflow-y-auto">
               <p className="px-3.5 pb-1 text-[11px] font-semibold tracking-wide text-slate-500">
                 Portal Quality &amp; Risk
               </p>
@@ -480,7 +480,7 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({ children }) => {
               })}
             </nav>
 
-            <div className="relative z-10 px-3 pt-3 pb-[112px] shrink-0 border-t border-slate-200/80">
+            <div className="relative z-10 p-3 shrink-0 border-t border-slate-200/80">
               <div className="rounded-2xl bg-white border border-slate-200/80 p-3.5 space-y-3 shadow-xs">
                 <div className="flex items-center gap-2.5 min-w-0">
                   <div className="w-9 h-9 rounded-[14px] bg-gradient-to-br from-[#0B3A75] via-[#1F7BC4] to-[#14A3A0] flex items-center justify-center text-xs font-bold text-white shrink-0 font-mono shadow-sm">

@@ -363,7 +363,12 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           isAdmin()
-          || (isNonReadOnlyStaff() && isNonTerminalContributorStage(incoming().stage))
+          || (
+            isNonReadOnlyStaff()
+            && isNonTerminalContributorStage(incoming().stage)
+            && incoming().sequenceNumber == 0
+            && incoming().docNumber in ['Menunggu Penomoran QR', 'DRAFT']
+          )
         );
       allow update: if isVerifiedUser()
         && isValidId(docId)

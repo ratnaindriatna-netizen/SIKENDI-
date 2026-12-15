@@ -1,6 +1,7 @@
 import {
   INCOMPLETE_REVIEW_ERROR_MESSAGE,
   validateDocumentForReview,
+  validateRevisionHistorySubmissionPolicy,
   type DocumentReviewCandidate,
 } from '../../src/utils/submissionValidation.ts';
 import {
@@ -154,6 +155,27 @@ export default async function handler(req: HttpLikeRequest, res: HttpLikeRespons
         ? (rawDoc.spoData as DocumentReviewCandidate['spoData'])
         : undefined,
   };
+
+  const incomingRevRows =
+    candidate.spoData?.revisionHistory ?? candidate.kebijakanData?.revisionHistory;
+  const existingRevRows = Array.isArray(body.existingRevisionHistory)
+    ? (body.existingRevisionHistory as Array<{ id?: string; docNumber?: string }>)
+    : undefined;
+  const revPolicy = validateRevisionHistorySubmissionPolicy({
+    actorRole,
+    isNewSubmission,
+    incomingRows: incomingRevRows,
+    existingRows: existingRevRows,
+  });
+  if (!revPolicy.ok) {
+    res.status(403).json({
+      ok: false,
+      errorCode: revPolicy.errorCode,
+      message: revPolicy.message,
+      missingFields: [],
+    });
+    return;
+  }
 
   const validation = validateDocumentForReview(candidate);
   if (!validation.ok) {

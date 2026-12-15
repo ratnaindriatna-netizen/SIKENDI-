@@ -1212,6 +1212,7 @@ export const ApprovalQueueTab: React.FC = () => {
         relatedUnits: payload.spoData.relatedUnits,
         references: payload.spoData.references,
         relatedDocuments: payload.spoData.relatedDocuments,
+        revisionHistory: payload.revisionHistory ?? payload.spoData.revisionHistory,
       },
       comment: payload.editComment || `Pembaruan lengkap dokumen SPO oleh ${roleLabel}.`,
     });
@@ -1254,6 +1255,7 @@ export const ApprovalQueueTab: React.FC = () => {
         relatedUnits: payload.kebijakanData.relatedUnits,
         references: payload.kebijakanData.references,
         attachments: payload.kebijakanData.attachments,
+        revisionHistory: payload.revisionHistory ?? payload.kebijakanData.revisionHistory,
       },
       comment: payload.editComment || `Pembaruan lengkap dokumen Kebijakan oleh ${roleLabel}.`,
     });

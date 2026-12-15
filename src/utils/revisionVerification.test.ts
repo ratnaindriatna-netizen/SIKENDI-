@@ -1719,6 +1719,191 @@ test('Anti-flicker Breakdown Jumlah Dokumen per Unit: memoized isolation, zero r
   assert.ok(dashSrc.includes('areUnitBreakdownRowsEqual'), 'DashboardView must keep stable array ref when data is unchanged');
 });
 
+test('Tabel Riwayat Perubahan RBAC: Nomor Dokumen locked to Admin QR, Nomor Revisi & Isi Perubahan editable by Kanit/Kadep/Kadiv/Admin QR, Direktur read-only, save/backend enforcement, and Audit Log diffing', async () => {
+  const {
+    REVISION_DOC_NUMBER_LOCKED_TOOLTIP,
+    REVISION_DOC_NUMBER_PLACEHOLDER,
+    REVISION_ROW_DELETE_LOCKED_TOOLTIP,
+    canDeleteRevisionRow,
+    canEditRevisionContent,
+    canEditRevisionDocNumber,
+    diffRevisionHistoryChanges,
+    formatRevisionHistoryAuditDetails,
+    isOfficialRevisionDocNumber,
+    validateAndSanitizeRevisionHistory,
+  } = await import('./documentLogic');
+  const { validateRevisionHistorySubmissionPolicy } = await import('./submissionValidation');
+
+  const adminQr = makeActor('admin_qr');
+  const kanit = makeActor('kanit');
+  const kadep = makeActor('kadep');
+  const kadiv = makeActor('kadiv');
+  const direktur = makeActor('direktur');
+
+  // 1. Exact column & content permissions per role
+  assert.equal(canEditRevisionDocNumber(adminQr), true);
+  assert.equal(canEditRevisionDocNumber(kanit), false);
+  assert.equal(canEditRevisionDocNumber(kadep), false);
+  assert.equal(canEditRevisionDocNumber(kadiv), false);
+  assert.equal(canEditRevisionDocNumber(direktur), false);
+
+  assert.equal(canEditRevisionContent(adminQr, 'IGD'), true);
+  assert.equal(canEditRevisionContent(kanit, 'IGD'), true);
+  assert.equal(canEditRevisionContent(kanit, 'Farmasi'), false, 'Kanit cannot edit outside own unit');
+  assert.equal(canEditRevisionContent(kadep, 'IGD'), true);
+  assert.equal(canEditRevisionContent(kadiv, 'ICU'), true);
+  assert.equal(canEditRevisionContent(kadiv, 'Farmasi'), false, 'Kadiv cannot edit outside managed units');
+  assert.equal(canEditRevisionContent(direktur, 'IGD'), false, 'Direktur must remain read-only');
+
+  // 2. Official docNumber detection & row deletion lock
+  assert.equal(isOfficialRevisionDocNumber('001/SPO/LGL/MHKN/2026'), true);
+  assert.equal(isOfficialRevisionDocNumber(''), false);
+  assert.equal(isOfficialRevisionDocNumber('Menunggu penomoran QR'), false);
+  assert.equal(isOfficialRevisionDocNumber('Menunggu Penomoran QR'), false);
+
+  const numberedRow = {
+    id: 'r1',
+    docNumber: '001/SPO/LGL/MHKN/2026',
+    revisionNumber: '00',
+    changeSummary: 'Terbitan awal',
+  };
+  const unnumberedRow = {
+    id: 'r2',
+    docNumber: '',
+    revisionNumber: '01',
+    changeSummary: 'Penyesuaian alur triase',
+  };
+
+  assert.equal(canDeleteRevisionRow(kanit, numberedRow, 2, 'IGD'), false, 'Kanit cannot delete QR-numbered row');
+  assert.equal(canDeleteRevisionRow(kadep, numberedRow, 2, 'IGD'), false, 'Kadep cannot delete QR-numbered row');
+  assert.equal(canDeleteRevisionRow(kadiv, numberedRow, 2, 'IGD'), false, 'Kadiv cannot delete QR-numbered row');
+  assert.equal(canDeleteRevisionRow(adminQr, numberedRow, 2, 'IGD'), true, 'Admin QR can delete numbered row when > 1 row');
+  assert.equal(canDeleteRevisionRow(kanit, unnumberedRow, 2, 'IGD'), true, 'Kanit can delete unnumbered row');
+  assert.equal(canDeleteRevisionRow(kadep, unnumberedRow, 2, 'IGD'), true, 'Kadep can delete unnumbered row');
+  assert.equal(canDeleteRevisionRow(kadiv, unnumberedRow, 2, 'IGD'), true, 'Kadiv can delete unnumbered row');
+  assert.equal(canDeleteRevisionRow(direktur, unnumberedRow, 2, 'IGD'), false, 'Direktur cannot delete any row');
+
+  // 3. Save-time validation: Kanit/Kadep/Kadiv editing Nomor Revisi & Isi Perubahan + adding unnumbered row succeeds
+  const allowedEdit = validateAndSanitizeRevisionHistory({
+    actor: kanit,
+    unit: 'IGD',
+    existingRows: [numberedRow],
+    incomingRows: [
+      { ...numberedRow, revisionNumber: '00', changeSummary: 'Terbitan awal diperjelas' },
+      unnumberedRow,
+    ],
+  });
+  assert.equal(allowedEdit.ok, true);
+  if (allowedEdit.ok) {
+    assert.equal(allowedEdit.rows[0].docNumber, '001/SPO/LGL/MHKN/2026');
+    assert.equal(allowedEdit.rows[1].docNumber, '');
+    assert.ok(allowedEdit.changes.some((c) => c.column === 'Isi Perubahan'));
+    assert.ok(allowedEdit.changes.some((c) => c.column === 'Nomor Revisi' && c.changeKind === 'added'));
+  }
+
+  // 4. Save-time rejection: Kanit attempting to fill or change Nomor Dokumen or delete numbered row
+  const blockedInject = validateAndSanitizeRevisionHistory({
+    actor: kanit,
+    unit: 'IGD',
+    existingRows: [numberedRow],
+    incomingRows: [
+      numberedRow,
+      { id: 'r2', docNumber: '002/SPO/LGL/MHKN/2026', revisionNumber: '01', changeSummary: 'Coba isi nomor' },
+    ],
+  });
+  assert.equal(blockedInject.ok, false);
+
+  const blockedModify = validateAndSanitizeRevisionHistory({
+    actor: kadep,
+    unit: 'IGD',
+    existingRows: [numberedRow],
+    incomingRows: [{ ...numberedRow, docNumber: '999/SPO/LGL/MHKN/2026' }],
+  });
+  assert.equal(blockedModify.ok, false);
+
+  const blockedDelete = validateAndSanitizeRevisionHistory({
+    actor: kadiv,
+    unit: 'IGD',
+    existingRows: [numberedRow, unnumberedRow],
+    incomingRows: [unnumberedRow],
+  });
+  assert.equal(blockedDelete.ok, false);
+
+  const blockedDirektur = validateAndSanitizeRevisionHistory({
+    actor: direktur,
+    unit: 'IGD',
+    existingRows: [numberedRow],
+    incomingRows: [{ ...numberedRow, changeSummary: 'Edit oleh direktur' }],
+  });
+  assert.equal(blockedDirektur.ok, false);
+
+  // 5. Backend submission policy validation
+  assert.equal(
+    validateRevisionHistorySubmissionPolicy({
+      actorRole: 'kanit',
+      isNewSubmission: true,
+      incomingRows: [{ id: 'r1', docNumber: '001/SPO/LGL/MHKN/2026' }],
+    }).ok,
+    false
+  );
+  assert.equal(
+    validateRevisionHistorySubmissionPolicy({
+      actorRole: 'kanit',
+      isNewSubmission: true,
+      incomingRows: [{ id: 'r1', docNumber: '' }],
+    }).ok,
+    true
+  );
+  assert.equal(
+    validateRevisionHistorySubmissionPolicy({
+      actorRole: 'admin_qr',
+      isNewSubmission: true,
+      incomingRows: [{ id: 'r1', docNumber: '001/SPO/LGL/MHKN/2026' }],
+    }).ok,
+    true
+  );
+
+  // 6. Audit Log granular diff formatting includes actor, role, column, old->new, and WIB timestamp
+  const qrChanges = diffRevisionHistoryChanges(
+    [{ id: 'r1', docNumber: '', revisionNumber: '00', changeSummary: 'Draft awal' }],
+    [{ id: 'r1', docNumber: '001/SPO/LGL/MHKN/2026', revisionNumber: '01', changeSummary: 'Revisi akhir' }]
+  );
+  assert.equal(qrChanges.length, 3);
+  const auditMsg = formatRevisionHistoryAuditDetails(adminQr, qrChanges, '2026-12-14T02:30:00.000Z');
+  assert.ok(auditMsg.includes(adminQr.name));
+  assert.ok(auditMsg.includes('Admin QR'));
+  assert.ok(auditMsg.includes('[Nomor Dokumen]'));
+  assert.ok(auditMsg.includes('[Nomor Revisi]'));
+  assert.ok(auditMsg.includes('[Isi Perubahan]'));
+  assert.ok(auditMsg.includes('001/SPO/LGL/MHKN/2026'));
+  assert.ok(auditMsg.includes('WIB'));
+
+  // 7. Exact copy & parity across SPO and Kebijakan forms
+  assert.equal(REVISION_DOC_NUMBER_LOCKED_TOOLTIP, 'Penomoran diisi oleh Departemen QR');
+  assert.equal(REVISION_DOC_NUMBER_PLACEHOLDER, 'Menunggu penomoran QR');
+  assert.equal(REVISION_ROW_DELETE_LOCKED_TOOLTIP, 'Baris sudah bernomor, hubungi Departemen QR');
+
+  const spoSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/documents/SpoBuilderForm.tsx'),
+    'utf8'
+  );
+  const kebSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/documents/KebijakanBuilderForm.tsx'),
+    'utf8'
+  );
+  for (const [name, src] of [
+    ['SpoBuilderForm.tsx', spoSrc],
+    ['KebijakanBuilderForm.tsx', kebSrc],
+  ]) {
+    assert.ok(src.includes('REVISION_DOC_NUMBER_LOCKED_TOOLTIP'), `${name} must use locked Nomor Dokumen tooltip`);
+    assert.ok(src.includes('REVISION_DOC_NUMBER_PLACEHOLDER'), `${name} must use Menunggu penomoran QR placeholder`);
+    assert.ok(src.includes('REVISION_ROW_DELETE_LOCKED_TOOLTIP'), `${name} must use locked Hapus tooltip`);
+    assert.ok(src.includes('canEditRevisionDocNumber'), `${name} must gate Nomor Dokumen to Admin QR`);
+    assert.ok(src.includes('canEditRevisionContent'), `${name} must allow Kanit/Kadep/Kadiv/Admin QR on Nomor Revisi & Isi Perubahan`);
+    assert.ok(src.includes('canDeleteRevisionRow'), `${name} must enforce QR-numbered row deletion lock`);
+  }
+});
+
 
 
 
